@@ -5719,6 +5719,37 @@ fn the_sample_grid_reads_the_pixels_on_its_points() {
     assert_eq!(grid, want);
 }
 
+/// A picture no taller than half the grid's step has no row on the
+/// grid: its middle row stands in, rather than a buffer of zero size.
+#[test]
+fn the_sample_grid_of_a_very_wide_picture_reads_its_middle_row() {
+    let Some((device, queue)) = device("the wide sample grid's check") else {
+        return;
+    };
+    let (w, h) = (4096usize, 2usize);
+    let data: Vec<f32> = (0..w * h * 3)
+        .map(|i| ((i / 3) % w) as f32 / w as f32 + (i / 3 / w) as f32)
+        .collect();
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let (grid, width) = renderer.sample_grid(64).unwrap().unwrap();
+    let step = w / 64;
+    assert_eq!(width, (step / 2..w).step_by(step).count());
+    let want: Vec<[f32; 3]> = (step / 2..w)
+        .step_by(step)
+        .map(|x| {
+            let v = half::f16::from_f32(image.data[(h / 2 * w + x) * 3]).to_f32();
+            [v; 3]
+        })
+        .collect();
+    assert_eq!(grid, want);
+}
+
 /// A picture already rendered for a display takes a clip where a
 /// raw takes the curve, on the GPU as `finish_pixel` has it, so the
 /// source's mapping to the shader's mode is checked both ways.
@@ -9076,6 +9107,70 @@ fn peaking_measures_the_picture_under_the_clipping_paint() {
     }
     assert!(clipping.pixels().any(|p| p.0 == blue), "the speckle clips");
     assert!(peaks.pixels().any(|p| p.0 == magenta), "something peaks");
+}
+
+/// With peaking and the output sharpen on, the clipping paint is read
+/// on the sharpened picture, as without peaking: a bright edge that
+/// only the sharpen's overshoot pushes to white is painted, and the
+/// picture unsharpened has nothing to paint.
+#[test]
+fn peaking_reads_the_clipping_paint_on_the_sharpened_picture() {
+    let Some((device, queue)) = device("peaking_reads_the_clipping_paint_on_the_sharpened_picture")
+    else {
+        return;
+    };
+    let (w, h) = (128usize, 64usize);
+    // A step from mid grey to a bright that stays under white: the
+    // sharpen's overshoot on the bright side is what clips.
+    let mut image = sharp_and_blurred(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let v = if x < w / 2 { 0.2 } else { 0.9 };
+            image.data[(y * w + x) * 3..][..3].copy_from_slice(&[v; 3]);
+        }
+    }
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let (vw, vh) = (w as u32, h as u32);
+    let shot = |r: &mut Renderer, v: &View| {
+        let t = r.render(vw, vh, v).0;
+        r.read_back(&t).unwrap()
+    };
+    let mut edit = greycard_edit::Edit::default();
+    edit.output_sharpen.amount = 2.0;
+    edit.output_sharpen.radius = 1.5;
+    let mut view = View {
+        center: (w as f32 / 2.0, h as f32 / 2.0),
+        plane: (w as f32, h as f32),
+        frame_size: (w as f32, h as f32),
+        ..View::with_look(&edit)
+    };
+    let warn = Warn {
+        shadows: false,
+        highlights: true,
+    };
+    let sharp = shot(&mut renderer, &view);
+    view.warn = warn;
+    let painted = shot(&mut renderer, &view);
+    let mut flat = view.clone();
+    flat.output_sharpen = greycard_edit::Edit::default().output_sharpen;
+    let unsharpened = shot(&mut renderer, &flat);
+    flat.warn = Warn::default();
+    let unsharpened_bare = shot(&mut renderer, &flat);
+    assert_eq!(unsharpened, unsharpened_bare, "nothing clips unsharpened");
+    let paint: Vec<bool> = painted
+        .pixels()
+        .zip(sharp.pixels())
+        .map(|(p, s)| p != s)
+        .collect();
+    assert!(paint.iter().any(|p| *p), "the overshoot clips");
+    view.peaking = Some([1.0, 0.0, 1.0]);
+    let both = shot(&mut renderer, &view);
+    for (i, ((b, c), p)) in both.pixels().zip(painted.pixels()).zip(&paint).enumerate() {
+        if *p {
+            assert_eq!(b, c, "the paint on the sharpened picture at {i}");
+        }
+    }
 }
 
 /// In the compare view each tile is measured on its own: the shader's
