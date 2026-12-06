@@ -3152,10 +3152,7 @@ pub(crate) mod tests {
             let s = fuji(&entries);
             assert!(!s.is_fixed());
             assert_eq!(s.group_key(), None);
-            assert_eq!(
-                s.adaptive,
-                vec![Adaptive::unknown("Dynamic Range"), drp.clone()]
-            );
+            assert_eq!(s.adaptive, vec![Adaptive::unknown("Dynamic Range"), drp]);
             assert_eq!(fujifilm_lift_of_note(&fuji_note(&entries)).unwrap(), None);
         }
     }
