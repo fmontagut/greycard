@@ -23,6 +23,7 @@ pub mod camera;
 pub mod camera_match;
 pub mod edited_pictures;
 pub mod export_name;
+pub mod fingerprint;
 pub mod finish;
 pub mod fit_lightroom;
 pub mod headless;
@@ -49,6 +50,9 @@ pub mod thumbpool;
 pub mod version_key;
 pub mod walk;
 pub mod worker;
+
+#[cfg(test)]
+mod own_render_tests;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

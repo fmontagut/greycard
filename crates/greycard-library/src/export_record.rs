@@ -338,7 +338,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 17}, "current": {"version": 17, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 18}, "current": {"version": 18, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()
@@ -349,6 +349,9 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(!record_export_on_disk(
             &raw,
@@ -384,6 +387,9 @@ mod tests {
             file: "/out/IMG_0001.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         let recorded = record_export_on_disk(
             &raw,
@@ -424,6 +430,9 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(record_export_on_disk(
             &raw,
@@ -465,6 +474,9 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(record_export_on_disk(
             &raw,
@@ -525,6 +537,9 @@ mod tests {
             file: "/out/IMG_0000.jpg".into(),
             preset: None,
             at: 1_700_000_000,
+            fingerprint: None,
+            bytes: None,
+            hash: None,
         };
         assert!(record_export_on_disk(
             &raw,

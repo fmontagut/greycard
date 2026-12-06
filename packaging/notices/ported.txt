@@ -16,7 +16,7 @@ From RawTherapee (https://rawtherapee.com), GPL-3.0-or-later:
     X-Trans: Copyright (c) 2008-2010 Emil Martinec; copyright (c) 2018
     Ingo Weyrich. Also on the GPU.
   Defringe (PF_correct_RT.cc): copyright 2008-2010 Emil Martinec,
-    optimized by Ingo Weyrich.
+    optimized by Ingo Weyrich. Also on the GPU.
   Dual demosaic and its blend mask (dual_demosaic_RT.cc, rt_algo.cc):
     copyright 2018 Ingo Weyrich.
   Capture sharpening (capturesharpening.cc, rt_algo.cc): copyright
@@ -121,6 +121,14 @@ image-rs developers:
     OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
     IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
+
+From rawler (https://github.com/dnglab/dnglab), LGPL-2.1, copyright
+2026 Daniel Vogelbacher: a DNG's ProfileGainTableMap read and looked
+up (rawler/src/dng/camera_profile_tags.rs,
+rawler/src/dng/profile_render/gain_table_map.rs), and the ramp of a
+negative BaselineExposure in a profile's tone curve
+(rawler/src/dng/profile_render/tone_curve.rs). Its license's text
+is with the crates' notices: rawler is one of them.
 
 From OpenColorIO (https://opencolorio.org), the shadows curve of its
 GradingToneTransform (src/OpenColorIO/ops/gradingtone), used by AgX's

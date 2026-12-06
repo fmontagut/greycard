@@ -144,6 +144,10 @@ pub struct Ai {
     fill_fallback: bool,
     /// The preview of base develop `stamp`, and its luma.
     preview: Option<(u64, Rgb8, Vec<f32>)>,
+    /// The open frame's own render's curve (`walk::Meta::own_curve`),
+    /// which the preview is finished under where the edit asks for the
+    /// file's own render, as the window finishes it ([`Ai::frame_curve`]).
+    own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     embedding: Option<(u64, Embedding)>,
     /// The People model and its phrase table, loaded on the first part.
     sam3: Option<Sam3>,
@@ -327,6 +331,14 @@ pub struct Ai {
     /// them after it was given back and the engine let go of what it
     /// could ([`Ai::mask_room`]). Cleared with the shorts.
     mask_cpu: bool,
+    /// A removal below its size for the card's memory, made or taken
+    /// from the fills kept, since this was last taken
+    /// ([`Ai::take_stepped_down`]). An export with one is recorded with
+    /// no fingerprint: a card with the room would make another file. The
+    /// learned denoiser at a smaller tile is not one: its answer is the
+    /// same (`DENOISE_SMALLER_TILES`); nor is a learned mask on the CPU,
+    /// the same model at the same size.
+    stepped_down: bool,
     /// Which of the learned masks' sessions were loaded on the CPU for
     /// the card's memory: dropped when the card has the room again, so
     /// the next load is the card's. Set at each load, cleared where the
@@ -416,6 +428,7 @@ impl Ai {
             due_at_512: HashMap::new(),
             fill_fallback: false,
             preview: None,
+            own_curve: None,
             embedding: None,
             sam3: None,
             presets: None,
@@ -484,6 +497,7 @@ impl Ai {
             card_release: None,
             on_cpu: None,
             mask_cpu: false,
+            stepped_down: false,
             cpu_chosen: CpuChosen::default(),
             cpu_fallback: false,
             patience: None,
@@ -522,6 +536,21 @@ impl Ai {
         crate::mask_base::print(self.file.as_deref(), edit, turn, size)
     }
 
+    /// The open frame's own render's curve, from the develop the masks
+    /// are made on (`walk::Meta::own_curve`): the models' preview is
+    /// finished under it where the edit asks for the file's own render,
+    /// so the models see the picture the window shows. A new curve makes
+    /// the preview again, and what was made on the one before goes.
+    pub fn frame_curve(&mut self, curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>) {
+        if self.own_curve != curve {
+            self.own_curve = curve;
+            self.preview = None;
+            self.embedding = None;
+            self.encodings.clear();
+            self.people = None;
+        }
+    }
+
     /// The open file, which the frame's depth picture is read from.
     pub fn open_file(&self) -> Option<&Path> {
         self.file.as_deref()
@@ -545,6 +574,7 @@ impl Ai {
         self.short_at_1024.clear();
         self.due_at_512.clear();
         self.preview = None;
+        self.own_curve = None;
         self.embedding = None;
         self.scene = None;
         self.sky_cut = None;

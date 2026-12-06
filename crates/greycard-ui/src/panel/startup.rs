@@ -20,7 +20,7 @@ use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
-use crate::panel::mask::{ask_for, bake_locals, chosen_shape, show_shape};
+use crate::panel::mask::{ask_for, chosen_shape, show_shape};
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
@@ -80,6 +80,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The off-card record keys on the build, its commit too
     // (`greycard_ai::runtime::set_build_label`).
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // So is an export's fingerprint (`greycard_engine::fingerprint::set_build`).
+    greycard_engine::fingerprint::set_build(greycard_version::KEY);
     // The budget on the buffers a raw's length the library's readers
     // hold at once, from the machine's memory, before any reads.
     if let Some(ram) = greycard_ai::ram::physical() {
@@ -1150,6 +1152,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // fails is a driver refusing the device
                     // (`software_start`).
                     crate::software_start::setup_begun();
+                    // The interface's re-encoding, before the first
+                    // frame's clear is worked out (the renderer does
+                    // that before BeforeRendering).
+                    #[cfg(target_os = "macos")]
+                    if let Some(app) = app_weak.upgrade() {
+                        crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
+                    }
                     if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api {
                         // Once per renderer, on its first frame drawn
                         // (a surface texture acquired): the line a "black
@@ -1293,6 +1302,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 }
                 slint::RenderingState::BeforeRendering => {
                     crate::panel::stall::frame_drawn(std::time::Instant::now());
+                    // Checked again here, for a choice moved another way
+                    // than `display-changed`; that frame's clear is the
+                    // old one, the next frame's the new.
+                    #[cfg(target_os = "macos")]
+                    if let Some(app) = app_weak.upgrade() {
+                        crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
+                    }
                     // On a lost device the viewport draws nothing until
                     // the quit the loss asked for.
                     if crate::gpu_lost::lost() {
@@ -1499,19 +1515,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
                     let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, mut wants) = bake_locals(
-                        &edit,
-                        &mut st.develop.rasters,
-                        &mut st.develop.learned,
-                        sh / sw.max(1.0),
-                        shift.as_ref(),
-                    );
-                    let depth = crate::panel::mask::depth_held(st);
-                    wants.extend(crate::panel::mask::depth_locals(
-                        &edit,
-                        &mut locals,
-                        depth.as_ref(),
-                    ));
+                    let (mut locals, wants) =
+                        crate::panel::mask::bake_drawn(st, &edit, sh / sw.max(1.0), shift.as_ref());
                     // The refined masks, against the picture of the
                     // open frame's own develop at its turn; asked of
                     // the worker when that develop came without one.
@@ -1755,12 +1760,29 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // scopes have it: the navigator keeps one
                         // height whatever its picture's shape, so
                         // nothing under the pointer moves.
-                        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        let buffer = || {
+                            slint::Image::from_rgba8(
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    picture.as_bytes(),
+                                    picture.width,
+                                    picture.height,
+                                ),
+                            )
+                        };
+                        // On a Mac, where the interface is re-encoded for
+                        // the window's tag, its own (`navigator`); the
+                        // plain buffer where it is not.
+                        #[cfg(target_os = "macos")]
+                        let image = crate::layer_space::navigator(
+                            api,
                             picture.as_bytes(),
                             picture.width,
                             picture.height,
-                        );
-                        app.set_navigator(slint::Image::from_rgba8(buf));
+                        )
+                        .unwrap_or_else(buffer);
+                        #[cfg(not(target_os = "macos"))]
+                        let image = buffer();
+                        app.set_navigator(image);
                     }
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
@@ -1846,6 +1868,14 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         && let Some(timing) = state.borrow_mut().launch.time_scroll.as_mut()
                     {
                         timing.after_frame(&app);
+                    }
+                    // After every `configure` this frame had, before it
+                    // is presented: wgpu tags the layer sRGB at each.
+                    // From the first frame and on any Monitor change,
+                    // with a picture open or not.
+                    #[cfg(target_os = "macos")]
+                    if let Some(app) = app_weak.upgrade() {
+                        crate::layer_space::follow(&app, &state.borrow().develop.monitors);
                     }
                 }
                 slint::RenderingState::RenderingTeardown => {
@@ -2151,10 +2181,26 @@ pub(crate) fn profile_tone(
     st: &mut State,
     edit: &Edit,
 ) -> Option<greycard_render::profile_tone::ProfileTone> {
-    let key = (edit.camera.profile.clone(), edit.camera.wants_tone_curve());
+    // On the file's own profile the switch asks for the frame's own
+    // render, whose curve is the open frame's; on a DCP, for its curve.
+    let key = (
+        edit.camera.profile.clone(),
+        edit.camera.wants_tone_curve() || edit.wants_own_render(),
+    );
     if st.develop.profile_tone_for.as_ref() != Some(&key) {
-        st.develop.profile_tone =
-            greycard_render::profile_tone::ProfileTone::of(edit, &greycard_edit_io::Stores::user());
+        let own_curve = st
+            .develop
+            .frame
+            .as_ref()
+            .filter(|(f, _)| f.own_render())
+            .and_then(|(f, _)| f.dng.tone_curve.clone());
+        st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
+            edit,
+            &greycard_edit::ForFrame {
+                stores: &greycard_edit_io::Stores::user(),
+                own_curve,
+            },
+        );
         st.develop.profile_tone_for = Some(key);
     }
     st.develop.profile_tone.clone()
@@ -2935,7 +2981,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
         mask_alone: false,
         weigh_by: None,
-        canvas: render::canvas_rgb(app.get_canvas_choice()),
+        canvas: canvas_of(app),
         source: d.kind.lifted(edit),
         display_curve,
         profile_tone: d.tone,
@@ -2947,8 +2993,24 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
 pub(crate) fn peaking_of(app: &App) -> Option<[f32; 3]> {
     app.get_peaking().then(|| {
         let c = app.global::<crate::Theme>().get_peaking();
-        [c.red(), c.green(), c.blue()].map(|v| v as f32 / 255.0)
+        interface_rgb([c.red(), c.green(), c.blue()].map(|v| v as f32 / 255.0))
     })
+}
+
+/// The canvas past the frame, the grey of the panel behind the
+/// viewport.
+pub(crate) fn canvas_of(app: &App) -> [f32; 3] {
+    interface_rgb(render::canvas_rgb(app.get_canvas_choice()))
+}
+
+// An interface color the viewport's shader writes, as the window draws
+// the interface: re-encoded on a Mac whose window is tagged with the
+// monitor's space, as it is elsewhere.
+#[cfg(target_os = "macos")]
+use crate::layer_space::interface_rgb;
+#[cfg(not(target_os = "macos"))]
+fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
+    rgb
 }
 
 /// The panel's choices, to keep for the next run. What the panel

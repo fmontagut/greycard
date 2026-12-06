@@ -780,7 +780,7 @@ fn the_fill_models_word_counts_what_is_ahead() {
     said("Fill 4", 0, 1, generation, true);
     assert_eq!(
         app.get_status(),
-        "developing... Fill 4 is too large for the remove, so Patch is at work on it"
+        "developing... Fill 4 is too large for remove, using Patch instead"
     );
     crate::STATE.with(|s| *s.borrow_mut() = None);
 }
@@ -1886,6 +1886,150 @@ fn overwrite_asks_about_a_version_s_file() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// Overwrite if changed asks before writing over any file but the one
+/// the frame's newest record proves it wrote: one rewritten since by
+/// another program, one whose record holds no hash (a build from before
+/// it, or one that dropped it), and one nobody recorded are all asked
+/// about. The one that is ours goes to the worker, which hashes it
+/// before it passes it over or writes over it.
+#[test]
+fn overwrite_if_changed_asks_about_every_file_not_proved_ours() {
+    let dir = crate::testing::scratch_dir("overwrite-if-changed-ui");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    {
+        let mut st = state.borrow_mut();
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("then".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, proof) in [
+            proof.clone(),
+            proof.clone(),
+            queue::Proof {
+                hash: None,
+                ..proof
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.record(&outs[i], None, 1_800_000_000));
+        }
+    }
+    // Another program's since, of another size.
+    std::fs::write(&outs[1], b"edited elsewhere").unwrap();
+
+    app.invoke_select(0);
+    app.invoke_export();
+    assert!(!app.get_overwrite_open(), "the frame's own file");
+    assert!(state.borrow().work.exporting.is_some());
+    state.borrow_mut().work.exporting = None;
+
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    let asked: Vec<String> = outs[1..].iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(listed, asked);
+    // Overwrite keeps the policy: the frame's own file is still passed
+    // over when current.
+    app.invoke_overwrite_answered(2);
+    let confirmed = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after confirmation");
+    assert_eq!(confirmed.on_exists, export::OnExists::OverwriteIfChanged);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Keep both under Overwrite if changed, with three frames' own current
+/// files and one stranger's: only the stranger's file, which the sheet
+/// named, is written beside; the set keeps its policy, so the frames'
+/// own files are passed over, not doubled.
+#[test]
+fn keep_both_under_overwrite_if_changed_writes_beside_only_what_was_named() {
+    let dir = crate::testing::scratch_dir("keep-both-if-changed");
+    std::fs::create_dir_all(dir.join("export")).unwrap();
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("IMG_000{i}.CR3")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"").unwrap();
+    }
+    let outs: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join("export").join(format!("IMG_000{i}.jpg")))
+        .collect();
+    for out in &outs {
+        std::fs::write(out, b"as-written").unwrap();
+    }
+    let app = crate::testing::window(4);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_export_subfolder("export".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    {
+        let mut st = state.borrow_mut();
+        let (bytes, hash) = queue::hash_file(&outs[0]).unwrap();
+        let proof = queue::Proof {
+            fingerprint: Some("current".into()),
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        for (i, out) in outs.iter().enumerate().take(3) {
+            let edit = st.sidecars[i].current().clone();
+            st.sidecars[i].record_export(&edit, proof.clone().record(out, None, 1_800_000_000));
+        }
+    }
+    app.invoke_select(0);
+    for _ in 1..4 {
+        app.invoke_step(1, true);
+    }
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    let listed: Vec<String> = app
+        .get_overwrite_files()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    assert_eq!(listed, vec![outs[3].display().to_string()]);
+    app.invoke_overwrite_answered(1);
+    let set = state
+        .borrow()
+        .work
+        .exporting
+        .clone()
+        .expect("export started after Keep both");
+    assert_eq!(set.on_exists, export::OnExists::OverwriteIfChanged);
+    assert_eq!(set.beside, vec![outs[3].clone()]);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// `{date}` and `{camera}` come from the index's row and read
 /// nothing from a file it holds; a file it does not hold is read
 /// once while the sheet is up, however often the line asks.
@@ -2252,6 +2396,7 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
             seconds: 1.25,
             note: Some(note.into()),
             left_out: left_out.clone(),
+            proof: Default::default(),
         }),
     );
     let tally = queue::Tally {
@@ -2374,6 +2519,7 @@ fn an_end_that_says_more_than_success_holds_the_card() {
         seconds: 1.0,
         note: note.map(str::to_string),
         left_out: left_out.iter().map(|s| s.to_string()).collect(),
+        proof: Default::default(),
     };
     let tally = |exported, skipped, failed: usize, parts| queue::Tally {
         exported,
@@ -3775,6 +3921,241 @@ fn a_mask_found_is_said_only_when_the_user_asked_for_it() {
     assert_eq!(app.get_status().as_str(), found, "a shape changed");
 }
 
+/// A frame with learned masks left for one with none: until the new
+/// frame's develop lands the viewport draws the last frame's picture
+/// under its edit (`develop.held`), and that draw asks the worker for
+/// nothing, since the worker has the new frame open and would make the
+/// last frame's masks on it. A mask made for a shape the open edit does
+/// not hold is neither said on the status line nor kept.
+#[test]
+fn a_frame_left_asks_nothing_for_its_masks_once_another_opens() {
+    use crate::panel::mask::{ask_for, bake_locals};
+    use crate::panel::startup::view_edit;
+    use greycard_edit::brush::Raster;
+    let dir = crate::testing::scratch_dir("left-masks");
+    let store = greycard_ai::Store::at(&dir);
+    // A Landscape shape runs the sky's prior: in the store, so its
+    // step is an ask, not an offer.
+    for f in greycard_ai::SKY.files {
+        let path = store.path(&greycard_ai::SKY, f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(f.bytes)
+            .unwrap();
+    }
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    // Frame A's edit: a foliage mask and a water mask.
+    let shapes: Vec<(crate::ai::Key, Shape)> = vec![
+        ((1, 0), Shape::of_kind("Foliage")),
+        ((2, 0), Shape::of_kind("Water")),
+    ];
+    {
+        let mut st = state.borrow_mut();
+        st.develop.store = Some(store);
+        st.sheets
+            .declined
+            .extend(greycard_ai::runtime::fetchable().map(|r| r.id));
+        st.sidecars[0].record(masks_edit(&shapes));
+    }
+    // Frame A opened and developed.
+    app.invoke_select(0);
+    land_open(&app, &state);
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
+    // Frame B, which has no masks, chosen: A's picture is still drawn.
+    app.invoke_select(1);
+    assert!(state.borrow().develop.edit.adjustments.is_empty());
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert!(st.develop.held.is_some(), "A's picture under A's edit");
+        // The draw, as the window's makes it: the edit it draws under,
+        // its locals baked, the learned shapes wanting asked for.
+        let panel = read_edit(&app, &st.develop.edit, st.develop.target);
+        let drawn = view_edit(st, &panel);
+        let (_, wants) = bake_locals(
+            &drawn,
+            &mut st.develop.rasters,
+            &mut st.develop.learned,
+            1.0,
+            None,
+        );
+        assert_eq!(wants.len(), 2, "A's masks drawn without their rasters");
+        ask_for(st, &app, wants);
+        assert!(
+            st.develop.asked.is_empty(),
+            "A's masks asked of B: {:?}",
+            st.develop.asked
+        );
+    }
+    // One made on B for A's shape all the same: let go, unsaid.
+    app.set_status("developing...".into());
+    let (key, shape) = shapes[1].clone();
+    let file = state.borrow().develop.learned_of.clone();
+    assert_eq!(file.as_ref(), Some(state.borrow().path_of(1)), "B's");
+    deliver(
+        &app,
+        Outcome::Mask {
+            key,
+            shape,
+            file,
+            raster: Arc::new(Raster::from_data(1.5, 16, vec![7; 16 * 11])),
+            provider: Some("WebGPU"),
+            seconds: 0.14,
+            note: None,
+            part: None,
+        },
+    );
+    assert_eq!(app.get_status().as_str(), "developing...", "nothing said");
+    assert!(
+        !state.borrow().develop.learned.contains_key(&key),
+        "not kept"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An edit of one mask a shape, mask `id` with `shape` alone.
+fn masks_edit(shapes: &[(crate::ai::Key, Shape)]) -> Edit {
+    let mut edit = Edit::default();
+    for ((id, _), shape) in shapes {
+        edit.adjustments.push(greycard_edit::Adjustment {
+            id: *id,
+            mask: greycard_edit::Mask {
+                components: vec![greycard_edit::mask::Component {
+                    shape: shape.clone(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    edit
+}
+
+/// Two frames with `a` and `b` their edits, frame 0 opened and its
+/// develop landed and drawn.
+fn two_frames(app: &App, a: Edit, b: Edit) -> (Rc<Shared>, Rc<Worker>) {
+    let (state, worker) = crate::testing::state_for(app, crate::testing::folder(2));
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars[0].record(a);
+        st.sidecars[1].record(b);
+    }
+    app.invoke_select(0);
+    land_open(app, &state);
+    (state, worker)
+}
+
+/// The open frame's decode and develop landed, and drawn.
+fn land_open(app: &App, state: &Rc<Shared>) {
+    let generation = state.borrow().develop.generation;
+    deliver(app, opened_raw(generation, "Zero", 2, (5000.0, 0.0)));
+    deliver(app, developed(generation, (60, 40)));
+    crate::panel::startup::land_pending(&mut state.borrow_mut(), app);
+}
+
+/// A learned mask of `shape` at `key`, made on the open frame.
+fn made_here(state: &Rc<Shared>, key: crate::ai::Key, shape: Shape, fill: u8) -> Outcome {
+    Outcome::Mask {
+        key,
+        shape,
+        file: state.borrow().develop.learned_of.clone(),
+        raster: Arc::new(greycard_edit::brush::Raster::from_data(
+            1.5,
+            16,
+            vec![fill; 16 * 11],
+        )),
+        provider: Some("WebGPU"),
+        seconds: 0.1,
+        note: None,
+        part: None,
+    }
+}
+
+/// The viewport's draw of the masks, as the window's makes it: the
+/// edit it draws under, its locals baked, and the shapes wanting.
+fn draw_masks(
+    state: &Rc<Shared>,
+    app: &App,
+) -> (Vec<crate::finish::Local>, Vec<(crate::ai::Key, Shape)>) {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    let panel = read_edit(app, &st.develop.edit, st.develop.target);
+    let drawn = crate::panel::startup::view_edit(st, &panel);
+    crate::panel::mask::bake_drawn(st, &drawn, 1.5, None)
+}
+
+/// The frame left keeps drawing its learned masks over its picture
+/// held on screen, from the rasters made for it, until the new frame's
+/// develop lands; then they are let go.
+#[test]
+fn a_frame_left_draws_its_masks_while_its_picture_is_held() {
+    let app = crate::testing::window(2);
+    let water = ((1, 0), Shape::of_kind("Water"));
+    let (state, _worker) = two_frames(
+        &app,
+        masks_edit(std::slice::from_ref(&water)),
+        Edit::default(),
+    );
+    let made = made_here(&state, water.0, water.1.clone(), 9);
+    let Outcome::Mask {
+        raster: a_water, ..
+    } = &made
+    else {
+        unreachable!()
+    };
+    let a_water = a_water.clone();
+    deliver(&app, made);
+    let (locals, wants) = draw_masks(&state, &app);
+    assert!(wants.is_empty());
+    assert!(locals[0].rasters[0].is_some(), "drawn on A");
+    // B chosen: A's picture is still drawn, with A's water.
+    app.invoke_select(1);
+    assert!(state.borrow().develop.held.is_some());
+    let (locals, wants) = draw_masks(&state, &app);
+    assert!(wants.is_empty(), "nothing asked of B");
+    let drawn = locals[0].rasters[0].as_ref().expect("A's water drawn");
+    assert!(Arc::ptr_eq(&drawn.0, &a_water));
+    // B's develop lands: the hold goes, and A's rasters with it.
+    land_open(&app, &state);
+    let st = state.borrow();
+    assert!(st.develop.held.is_none());
+    assert!(st.develop.held_masks.is_empty(), "let go with the hold");
+}
+
+/// The new frame's masks, read from the cache as it opens, are kept
+/// through the draws of the last frame's picture held meanwhile, whose
+/// edit has no such masks: its first develop shows them.
+#[test]
+fn a_frame_opened_keeps_its_cached_masks_through_the_held_draws() {
+    let app = crate::testing::window(2);
+    let water = ((1, 0), Shape::of_kind("Water"));
+    let (state, _worker) = two_frames(
+        &app,
+        Edit::default(),
+        masks_edit(std::slice::from_ref(&water)),
+    );
+    app.invoke_select(1);
+    assert!(state.borrow().develop.held.is_some());
+    // B's water, from the cache, ahead of its picture.
+    deliver(&app, made_here(&state, water.0, water.1.clone(), 5));
+    assert!(state.borrow().develop.learned.contains_key(&water.0));
+    // A's picture drawn under A's edit, which has no masks.
+    let (locals, _) = draw_masks(&state, &app);
+    assert!(locals.is_empty());
+    assert!(
+        state.borrow().develop.learned.contains_key(&water.0),
+        "B's water kept through A's draw"
+    );
+    // B's develop lands and is drawn with it, asking nothing.
+    land_open(&app, &state);
+    let (locals, wants) = draw_masks(&state, &app);
+    assert!(wants.is_empty(), "nothing to ask again: {wants:?}");
+    assert!(locals[0].rasters[0].is_some(), "B's water drawn");
+}
+
 /// A learned mask that failed on every try of an open draws as
 /// nothing, and its row in the Masks panel says so with a warning; one
 /// with tries left does not. A press on the warning lets the next draw
@@ -4224,6 +4605,7 @@ fn written(index: usize) -> queue::Done {
         seconds: 0.5,
         note: None,
         left_out: Vec::new(),
+        proof: Default::default(),
     }
 }
 
