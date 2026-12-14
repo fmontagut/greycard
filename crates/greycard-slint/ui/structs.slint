@@ -162,6 +162,19 @@ export struct ScopeMark {
     channel: int,
 }
 
+/// One Color Mixer band's dominant hue sector on the vectorscope, as
+/// normalized 0..1 endpoints on the outer chroma ring (`r = 104 / 220`):
+/// `start` to `end` counter-clockwise (increasing Cb/Cr angle), with
+/// `center` at the band's Oklab center hue mapped into Rec.709 Cb/Cr.
+export struct VectorWedge {
+    start-x: float,
+    start-y: float,
+    center-x: float,
+    center-y: float,
+    end-x: float,
+    end-y: float,
+}
+
 export struct Thumb {
     name: string,
     image: image,

@@ -656,6 +656,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             .map(|s| slint::SharedString::from(s.name()))
             .collect::<Vec<_>>(),
     )));
+    app.set_vector_wedges(ModelRc::new(VecModel::from(scope::mixer_band_wedges())));
     // The files' sidecars are not read here: the list lands through
     // `roots::open_listing` once the loop runs, each frame from its row
     // in the index where it has one, the rest read off the window's
@@ -1763,14 +1764,20 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         .filter(|&k| view.locals.get(k).is_some_and(|l| !l.mask.is_empty()));
                     app.set_scope_mask_active(selection.is_some());
                     let weigh_by = selection.filter(|_| app.get_scope_selection());
-                    let (bins, mut in_flight) = renderer.analyze(&view, st.develop.scope, weigh_by);
+                    let vector_zoom = if app.get_vector_zoom() { 2 } else { 1 };
+                    let (bins, mut in_flight) =
+                        renderer.analyze_with_zoom(&view, st.develop.scope, weigh_by, vector_zoom);
                     // Folded away, the head shows no scope and no
                     // lamp: the bins are not drawn, and are asked for
                     // again as it unfolds (`head_unfolded`).
                     if let Some((taken, bins)) = bins
                         && !app.get_head_folded()
                     {
-                        app.set_scope_picture(scope::draw(taken, bins));
+                        app.set_scope_picture(scope::draw_with_zoom(
+                            taken,
+                            bins,
+                            vector_zoom as f32,
+                        ));
                         clipping_read(&app, bins);
                     }
                     // The curve editor's histogram, while it shows: of

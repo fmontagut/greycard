@@ -3,7 +3,153 @@
 
 import { Theme } from "../theme.slint";
 import { NameTip, PanelButton, Segmented, ClipMark } from "../controls.slint";
-import { ScopeMark } from "../structs.slint";
+import { ScopeMark, VectorWedge } from "../structs.slint";
+
+// Crisp vector graticule, Rec.709 primary/secondary targets, and active
+// Color Mixer band wedge drawn over the vectorscope trace bitmap, at
+// native display resolution (following §804's wheel overlay pattern).
+component VectorOverlay inherits Rectangle {
+    in property <bool> zoomed;
+    in property <bool> mixer-wedge-shown;
+    in property <int> mixer-band;
+    in property <[VectorWedge]> wedges;
+    in property <[color]> band-colors;
+
+    property <float> w: self.width / 1px;
+    // Matches `scope::OUTER_RADIUS` = 104 / 220.
+    property <float> r-outer: 104.0 / 220.0;
+    property <bool> has-wedge: root.mixer-wedge-shown
+        && root.mixer-band >= 0
+        && root.mixer-band < root.wedges.length
+        && root.mixer-band < root.band-colors.length;
+    property <VectorWedge> active-wedge: root.has-wedge ? root.wedges[root.mixer-band] : {
+        start-x: 0.5, start-y: 0.5, center-x: 0.5, center-y: 0.5, end-x: 0.5, end-y: 0.5
+    };
+    property <color> active-color: root.has-wedge ? root.band-colors[root.mixer-band] : transparent;
+
+    // Active Color Mixer band sector (dominant hue range in Rec.709 Cb/Cr).
+    if root.has-wedge: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        fill: root.active-color.with-alpha(0.18);
+        stroke: root.active-color.with-alpha(0.45);
+        stroke-width: 1px;
+        MoveTo { x: 0.5 * root.w; y: 0.5 * root.w; }
+        LineTo { x: root.active-wedge.start-x * root.w; y: root.active-wedge.start-y * root.w; }
+        ArcTo {
+            x: root.active-wedge.end-x * root.w;
+            y: root.active-wedge.end-y * root.w;
+            radius-x: root.r-outer * root.w;
+            radius-y: root.r-outer * root.w;
+            sweep: false;
+            large-arc: false;
+        }
+        Close {}
+    }
+    if root.has-wedge: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: root.active-color.with-alpha(0.75);
+        stroke-width: 1.25px;
+        MoveTo { x: 0.5 * root.w; y: 0.5 * root.w; }
+        LineTo { x: root.active-wedge.center-x * root.w; y: root.active-wedge.center-y * root.w; }
+    }
+
+    // Concentric chroma rings: 25% & 50% at 1x, 12.5% & 25% at 2x.
+    Rectangle {
+        width: 2 * root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff28;
+    }
+    Rectangle {
+        width: root.r-outer * parent.width + 1px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: #ffffff18;
+    }
+
+    // Crosshair axes (Cb horizontal, Cr vertical).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #ffffff1a;
+        stroke-width: 1px;
+        MoveTo { x: (0.5 - root.r-outer) * root.w; y: 0.5 * root.w; }
+        LineTo { x: (0.5 + root.r-outer) * root.w; y: 0.5 * root.w; }
+        MoveTo { x: 0.5 * root.w; y: (0.5 - root.r-outer) * root.w; }
+        LineTo { x: 0.5 * root.w; y: (0.5 + root.r-outer) * root.w; }
+    }
+
+    // Skin-tone line (I axis, 123 degrees from +Cb).
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.w;
+        viewbox-height: root.w;
+        stroke: #c8825a99;
+        stroke-width: 1.25px;
+        MoveTo { x: 0.5 * root.w; y: 0.5 * root.w; }
+        LineTo { x: 0.242534 * root.w; y: 0.103537 * root.w; }
+    }
+
+    // Rec.709 75% saturation primary/secondary target boxes (shown at 1x).
+    for t in [
+        { x: 0.4188, y: 0.1455, c: #ff5a5a },
+        { x: 0.7733, y: 0.1779, c: #e060e0 },
+        { x: 0.8545, y: 0.5325, c: #6a9cff },
+        { x: 0.5812, y: 0.8545, c: #4ad8d8 },
+        { x: 0.2267, y: 0.8221, c: #5ae05a },
+        { x: 0.1455, y: 0.4675, c: #e8d84a },
+    ]: Rectangle {
+        visible: !root.zoomed;
+        width: 5px;
+        height: 5px;
+        x: t.x * parent.width - self.width / 2;
+        y: t.y * parent.height - self.height / 2;
+        border-width: 1px;
+        border-color: t.c.with-alpha(0.75);
+        background: transparent;
+    }
+
+    // Rec.709 primary/secondary axis labels around the rim.
+    for lbl in [
+        { text: "R",  x: 0.401, y: 0.066, c: #ff6b6b },
+        { text: "Mg", x: 0.788, y: 0.161, c: #e678e6 },
+        { text: "B",  x: 0.943, y: 0.540, c: #78a8ff },
+        { text: "Cy", x: 0.599, y: 0.934, c: #5ae0e0 },
+        { text: "G",  x: 0.212, y: 0.839, c: #6ae06a },
+        { text: "Yl", x: 0.057, y: 0.460, c: #ede05a },
+    ]: Text {
+        text: lbl.text;
+        color: lbl.c.with-alpha(0.85);
+        font-size: 9px;
+        font-weight: Theme.weight-semibold;
+        x: lbl.x * parent.width - self.preferred-width / 2;
+        y: lbl.y * parent.height - self.preferred-height / 2;
+        accessible-role: none;
+    }
+}
 
 export component PanelHead inherits VerticalLayout {
     in-out property <bool> culling;
@@ -37,6 +183,16 @@ export component PanelHead inherits VerticalLayout {
     in-out property <bool> scope-selection;
     in property <bool> scope-mask-active;
     callback scope-selection-changed();
+    // Vectorscope radial zoom (false = 1x full chroma, true = 2x inner chroma)
+    // and optional enlarged height.
+    in-out property <bool> vector-zoom: false;
+    callback vector-zoom-changed();
+    in-out property <bool> vector-large: false;
+    // Active Color Mixer band highlight on the vectorscope.
+    in property <bool> mixer-wedge-shown: false;
+    in property <int> mixer-band: 0;
+    in property <[VectorWedge]> vector-wedges;
+    in property <[color]> band-colors;
     in property <bool> clip-shadows-lit;
     in property <color> clip-shadows-mark;
     in property <bool> clip-highlights-lit;
@@ -227,7 +383,8 @@ export component PanelHead inherits VerticalLayout {
             // the middle, 180 px across, with the shot's lines folded
             // away to make room for it, so the panel below moves by
             // tens of pixels when it is chosen rather than a hundred.
-            height: root.scope == "Vector" ? 180px
+            height: root.scope == "Vector"
+                ? (root.vector-large ? min(self.width, 320px) : 180px)
                 : (root.scope == "RGB" ? 84px : 144px);
             background: Theme.base;
             clip: true;
@@ -242,6 +399,17 @@ export component PanelHead inherits VerticalLayout {
                     height: parent.height - 2px;
                     image-fit: fill;
                     image-rendering: smooth;
+                }
+                if root.scope == "Vector": VectorOverlay {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    zoomed: root.vector-zoom;
+                    mixer-wedge-shown: !root.culling && root.mixer-wedge-shown;
+                    mixer-band: root.mixer-band;
+                    wedges: root.vector-wedges;
+                    band-colors: root.band-colors;
                 }
                 // The color under the pointer in numbers, drawn before
                 // its marks so they lie over it: a mark at the top of
@@ -295,6 +463,66 @@ export component PanelHead inherits VerticalLayout {
                         border-width: 1px;
                         border-color: #000000c0;
                     }
+                }
+            }
+            if root.scope == "Vector" && !root.culling: Rectangle {
+                x: 4px;
+                y: parent.height - self.height - 4px;
+                width: zoom-lbl.preferred-width + 8px;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.vector-zoom ? Theme.accent : Theme.border;
+                background: root.vector-zoom ? Theme.raised
+                    : (zoom-ta.has-hover ? Theme.hover : Theme.base.with-alpha(0.85));
+                zoom-lbl := Text {
+                    text: root.vector-zoom ? "2×" : "1×";
+                    color: root.vector-zoom ? Theme.text : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: root.vector-zoom ? Theme.weight-semibold : Theme.weight-regular;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                zoom-ta := TouchArea {
+                    accessible-role: button;
+                    accessible-label: @tr("Vectorscope 2x zoom");
+                    accessible-checkable: true;
+                    accessible-checked: root.vector-zoom;
+                    accessible-action-default => {
+                        root.vector-zoom = !root.vector-zoom;
+                        root.vector-zoom-changed();
+                    }
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.vector-zoom = !root.vector-zoom;
+                        root.vector-zoom-changed();
+                    }
+                }
+            }
+            if root.scope == "Vector": Rectangle {
+                x: parent.width - self.width - 4px;
+                y: parent.height - self.height - 4px;
+                width: 20px;
+                height: 18px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.vector-large ? Theme.accent : Theme.border;
+                background: root.vector-large ? Theme.raised
+                    : (expand-ta.has-hover ? Theme.hover : Theme.base.with-alpha(0.85));
+                Image {
+                    source: @image-url("../icons/maximize.svg");
+                    colorize: root.vector-large || expand-ta.has-hover ? Theme.text : Theme.text-secondary;
+                    width: 11px;
+                    height: 11px;
+                }
+                expand-ta := TouchArea {
+                    accessible-role: button;
+                    accessible-label: @tr("Enlarge vectorscope");
+                    accessible-checkable: true;
+                    accessible-checked: root.vector-large;
+                    accessible-action-default => { root.vector-large = !root.vector-large; }
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.vector-large = !root.vector-large; }
                 }
             }
             if root.scope == "RGB" && !root.culling: ClipMark {

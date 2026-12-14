@@ -149,6 +149,7 @@ pub enum Tap {
 pub(super) struct Taken {
     key: EditKey,
     scope: Scope,
+    vector_zoom: u32,
     tap: Option<Tap>,
     weigh_by: Option<usize>,
     picture: u64,
@@ -424,6 +425,18 @@ impl Renderer {
         scope: Scope,
         weigh_by: Option<usize>,
     ) -> (Option<(Scope, &[u32])>, bool) {
+        self.analyze_with_zoom(v, scope, weigh_by, 1)
+    }
+
+    /// [`Self::analyze`], with a radial zoom factor for the vectorscope
+    /// (`1` for full ±0.5 chroma, `2` for inner ±0.25).
+    pub fn analyze_with_zoom(
+        &mut self,
+        v: &View,
+        scope: Scope,
+        weigh_by: Option<usize>,
+        vector_zoom: u32,
+    ) -> (Option<(Scope, &[u32])>, bool) {
         self.sync_sample(v);
         let weigh_by = weigh_by.filter(|&k| k < v.locals.len().min(MAX_LOCALS));
         // Collect a finished read back, or let a lost one go and
@@ -473,6 +486,11 @@ impl Renderer {
         let taken = Taken {
             key: EditKey::of(v),
             scope,
+            vector_zoom: if scope == Scope::Vector {
+                vector_zoom.max(1)
+            } else {
+                1
+            },
             tap: None,
             weigh_by,
             picture: self.scopes.source_picture,
@@ -614,6 +632,7 @@ impl Renderer {
         let taken = Taken {
             key: EditKey::of(&before),
             scope: Scope::Rgb,
+            vector_zoom: 1,
             tap: Some(tap),
             weigh_by,
             picture: self.scopes.source_picture,
@@ -700,7 +719,7 @@ impl Renderer {
                 scope::WHEEL as u32,
                 scope::LEVELS as u32,
                 u32::from(taken.weighted()),
-                0,
+                taken.vector_zoom,
                 0,
                 0,
             ]),

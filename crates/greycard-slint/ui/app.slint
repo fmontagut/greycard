@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, VectorWedge, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { BesidePane } from "panel/beside.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
@@ -2834,6 +2834,12 @@ export component App inherits Window {
     in-out property <bool> scope-selection: false;
     in property <bool> scope-mask-active;
     callback scope-selection-changed();
+    // Vectorscope radial zoom (1x / 2x), enlarged toggle, and Color Mixer
+    // band wedges in Rec.709 Cb/Cr coordinates.
+    in-out property <bool> vector-zoom: false;
+    callback vector-zoom-changed();
+    in-out property <bool> vector-large: false;
+    in property <[VectorWedge]> vector-wedges;
     // The clipping marks at the histogram's corners: lit in the
     // color of the channels that clip, and whether each end's
     // warning is painted over the picture. J toggles both.
@@ -4910,6 +4916,13 @@ export component App inherits Window {
                         scope-selection <=> root.scope-selection;
                         scope-mask-active: root.scope-mask-active;
                         scope-selection-changed => { root.scope-selection-changed(); }
+                        vector-zoom <=> root.vector-zoom;
+                        vector-zoom-changed => { root.vector-zoom-changed(); }
+                        vector-large <=> root.vector-large;
+                        vector-wedges: root.vector-wedges;
+                        mixer-band: root.mixer-band;
+                        band-colors: root.band-colors;
+                        mixer-wedge-shown: !root.collapsed-mixer && root.mixer-enabled && !(root.bw-enabled && root.target == 0);
                         clip-shadows-lit: root.clip-shadows-lit;
                         clip-shadows-mark: root.clip-shadows-mark;
                         clip-highlights-lit: root.clip-highlights-lit;
