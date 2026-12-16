@@ -226,8 +226,7 @@ sheet says so and **Fit** stays off.
 
 If you rename a fitted look with **Rename…** in the **LOOK** section
 (for example, giving a Fujifilm recipe a name of your own), later runs
-match it by the camera and style in its header and update it in place
-under your name.
+for the same camera and style update it in place under your name.
 
 ### Removing a look
 
