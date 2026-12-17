@@ -1585,11 +1585,12 @@ fn log_monochrome(name: &str, x: &[[f32; 3]], y: &[[f32; 3]]) {
 }
 
 /// Whether a fitted table may be written: its greys rendered
-/// alike, one cast or none along the axis, and its lightness rising
-/// ([`greycard_match::grey`]). The log says the numbers either way.
-fn greys_hold(name: &str, model: &Model) -> bool {
-    let axis = model.grey_axis();
-    let holds = axis.holds();
+/// alike, one cast or none along the axis (or a split-tone directly
+/// backed by near-neutral observations along the ramp), and its
+/// lightness rising ([`greycard_match::grey`]). The log says the
+/// numbers either way.
+fn greys_hold(name: &str, model: &Model, x: &[[f32; 3]], y: &[[f32; 3]]) -> bool {
+    let (axis, holds, observed) = model.grey_holds_on(x, y);
     tracing::info!(
         "camera match {name}: greys cast a {:+.4} b {:+.4} per unit of lightness, drifting by up \
          to {:.4}; lightness falls by up to {:.4} (at {:.2}); {}",
@@ -1598,7 +1599,13 @@ fn greys_hold(name: &str, model: &Model) -> bool {
         axis.drift,
         axis.fall,
         axis.fall_at,
-        if holds { "kept" } else { TINTS_GREYS }
+        if observed {
+            "kept (observed along the grey ramp)"
+        } else if holds {
+            "kept"
+        } else {
+            TINTS_GREYS
+        }
     );
     holds
 }
@@ -1925,7 +1932,7 @@ fn run_with(
                 let (x, y, _) = stacked(&kept);
                 log_monochrome(&name, &x, &y);
                 let model = Model::fit(&x, &y, LutParams::default());
-                if !greys_hold(&name, &model) {
+                if !greys_hold(&name, &model, &x, &y) {
                     result.outcome = Outcome::Refused(TINTS_GREYS.to_string());
                     results[i] = Some(result);
                     continue;
@@ -1989,7 +1996,7 @@ fn run_with(
                     }
                 })
             };
-            if !greys_hold(&name, &model) {
+            if !greys_hold(&name, &model, &x, &y) {
                 // Said with the groups that have no table, below.
                 result.outcome = Outcome::Refused(TINTS_GREYS.to_string());
                 results[i] = Some(result);

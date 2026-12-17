@@ -26,6 +26,29 @@ pub const DRIFT_MAX: f32 = 0.015;
 /// fall by none.
 pub const FALL_MAX: f32 = 0.005;
 
+/// The most a written table's cast may change along the grey axis when
+/// the drift is directly backed by near-neutral training blocks (for
+/// styles that intentionally split-tone neutrals across lightness, such
+/// as Fujifilm Classic Neg).
+pub const OBSERVED_DRIFT_MAX: f32 = 0.035;
+
+/// Input Oklab chroma below which a training block counts as
+/// near-neutral.
+const NEUTRAL_CHROMA: f32 = 0.02;
+
+/// Half-width in input Oklab lightness around a grey-ramp step for
+/// collecting local near-neutral observations.
+const LIGHTNESS_WINDOW: f32 = 0.10;
+
+/// Minimum near-neutral observations in a drifting step's lightness
+/// window for that step's tint to count as observed rather than
+/// extrapolated.
+const MIN_WINDOW_BLOCKS: usize = 20;
+
+/// Maximum Oklab `(a, b)` distance between a drifting grey-ramp step
+/// and the camera's observed near-neutral mean in that step's window.
+const MAX_STEP_ERROR: f32 = 0.008;
+
 /// What a look does to the grey ramp.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GreyAxis {
@@ -89,6 +112,77 @@ pub fn grey_axis(look: impl Fn([f32; 3]) -> [f32; 3]) -> GreyAxis {
     }
 }
 
+/// Whether `axis`'s grey-axis drift (when above [`DRIFT_MAX`] and up to
+/// [`OBSERVED_DRIFT_MAX`], with `fall <= FALL_MAX`) is directly backed
+/// by observed near-neutral training pairs `(x_enc, y_enc)`.
+///
+/// For every inner grey-ramp step whose chroma residual from
+/// `axis.cast * L` exceeds `DRIFT_MAX / 2`, this requires at least
+/// [`MIN_WINDOW_BLOCKS`] near-neutral input blocks within
+/// `±LIGHTNESS_WINDOW` of that step's input lightness, and that the
+/// look's grey ramp matches the camera's mean observed neutral `(a, b)`
+/// in that window within [`MAX_STEP_ERROR`].
+pub fn grey_drift_observed(
+    look: impl Fn([f32; 3]) -> [f32; 3],
+    axis: &GreyAxis,
+    x_enc: &[[f32; 3]],
+    y_enc: &[[f32; 3]],
+) -> bool {
+    if axis.fall > FALL_MAX || axis.drift > OBSERVED_DRIFT_MAX {
+        return false;
+    }
+    if axis.holds() {
+        return true;
+    }
+    let chroma_sq = NEUTRAL_CHROMA * NEUTRAL_CHROMA;
+    let neutrals: Vec<(f32, f32, f32)> = x_enc
+        .iter()
+        .zip(y_enc)
+        .filter_map(|(&xi, &yi)| {
+            let lx = oklab(decode3(xi));
+            if lx[1] * lx[1] + lx[2] * lx[2] < chroma_sq {
+                let ly = oklab(decode3(yi));
+                Some((lx[0], ly[1], ly[2]))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if neutrals.len() < MIN_WINDOW_BLOCKS {
+        return false;
+    }
+    let last = (STEPS - 1) as f32;
+    let check_bound = 0.005;
+    for k in 1..STEPS - 1 {
+        let g = k as f32 / last;
+        let l_in = oklab(decode3([g; 3]))[0];
+        let p = oklab(decode3(look([g; 3])));
+        let ra = (p[1] - axis.cast[0] * p[0]).abs();
+        let rb = (p[2] - axis.cast[1] * p[0]).abs();
+        if p[1].hypot(p[2]) <= check_bound && ra.max(rb) <= check_bound {
+            continue;
+        }
+        let mut count = 0usize;
+        let (mut sum_a, mut sum_b) = (0.0f64, 0.0f64);
+        for &(l_obs, ya, yb) in &neutrals {
+            if (l_obs - l_in).abs() <= LIGHTNESS_WINDOW {
+                count += 1;
+                sum_a += ya as f64;
+                sum_b += yb as f64;
+            }
+        }
+        if count < MIN_WINDOW_BLOCKS {
+            return false;
+        }
+        let da = p[1] - (sum_a / count as f64) as f32;
+        let db = p[2] - (sum_b / count as f64) as f32;
+        if da.hypot(db) > MAX_STEP_ERROR {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +226,61 @@ mod tests {
         assert!(folded.fall > FALL_MAX, "{folded:?}");
         assert!(folded.fall_at > 0.8, "{folded:?}");
         assert!(!folded.holds());
+    }
+
+    /// A smooth S-shaped neutral split-tone (cool shadows, warm
+    /// highlights, returning toward neutral near white — like Fujifilm
+    /// Classic Neg) exceeds `DRIFT_MAX` on its own, is kept when backed
+    /// by near-neutral observations across lightness, and is still
+    /// refused when observations are missing in the drifting range.
+    #[test]
+    fn observed_split_tone_holds_while_unobserved_drift_is_refused() {
+        let split_tone = |x: [f32; 3]| {
+            let g = x[1];
+            // Cool cyan-green in lower mids, warm red-amber in upper mids,
+            // returning to neutral at black and white.
+            let s = -(std::f32::consts::TAU * g).sin() * g * (1.0 - g);
+            [g + 0.095 * s, g - 0.045 * s, g - 0.050 * s].map(|v| v.clamp(0.0, 1.0))
+        };
+        let axis = grey_axis(split_tone);
+        assert!(
+            axis.drift > DRIFT_MAX && axis.drift <= OBSERVED_DRIFT_MAX,
+            "{axis:?}"
+        );
+        assert!(axis.fall <= FALL_MAX, "{axis:?}");
+        assert!(!axis.holds());
+
+        // Dense near-neutral observations across the full tonal range.
+        let mut x_all = Vec::new();
+        let mut y_all = Vec::new();
+        for i in 1..400 {
+            let g = i as f32 / 400.0;
+            let xi = [g, g, g];
+            x_all.push(xi);
+            y_all.push(split_tone(xi));
+        }
+        assert!(grey_drift_observed(split_tone, &axis, &x_all, &y_all));
+
+        // Same look, but with neutral observations only in the dark half:
+        // drifting highlights are unobserved, so it must still be refused.
+        let (x_dark, y_dark): (Vec<_>, Vec<_>) = x_all
+            .iter()
+            .zip(&y_all)
+            .filter(|(xi, _)| xi[0] < 0.45)
+            .map(|(&a, &b)| (a, b))
+            .unzip();
+        assert!(!grey_drift_observed(split_tone, &axis, &x_dark, &y_dark));
+
+        // Extreme drift (> OBSERVED_DRIFT_MAX) is refused even with full
+        // neutral observations.
+        let extreme = |x: [f32; 3]| {
+            let g = x[1];
+            let s = -(std::f32::consts::TAU * g).sin() * g * (1.0 - g);
+            [g + 0.25 * s, g - 0.12 * s, g - 0.13 * s].map(|v| v.clamp(0.0, 1.0))
+        };
+        let ext_axis = grey_axis(extreme);
+        assert!(ext_axis.drift > OBSERVED_DRIFT_MAX, "{ext_axis:?}");
+        let y_ext: Vec<_> = x_all.iter().map(|&xi| extreme(xi)).collect();
+        assert!(!grey_drift_observed(extreme, &ext_axis, &x_all, &y_ext));
     }
 }

@@ -533,6 +533,23 @@ impl Model {
         crate::grey::grey_axis(|x| self.apply(x))
     }
 
+    /// Whether the model's grey axis holds on its own or because its
+    /// drift is directly backed by near-neutral training pairs
+    /// `(x_enc, y_enc)` ([`crate::grey::grey_drift_observed`]).
+    /// Returns `(axis, holds, observed_override)`.
+    pub fn grey_holds_on(
+        &self,
+        x_enc: &[[f32; 3]],
+        y_enc: &[[f32; 3]],
+    ) -> (crate::grey::GreyAxis, bool, bool) {
+        let axis = self.grey_axis();
+        if axis.holds() {
+            return (axis, true, false);
+        }
+        let observed = crate::grey::grey_drift_observed(|x| self.apply(x), &axis, x_enc, y_enc);
+        (axis, observed, observed)
+    }
+
     /// Mean ΔE of the model's output against the camera's, over
     /// encoded pairs.
     pub fn mean_delta_e(&self, x_enc: &[[f32; 3]], y_enc: &[[f32; 3]]) -> f32 {
