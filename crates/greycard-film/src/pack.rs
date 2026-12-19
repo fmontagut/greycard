@@ -152,6 +152,10 @@ pub struct Metadata {
     pub copyright: String,
     pub created: String,
     pub license: String,
+    /// Whether the profile comes from manufacturer datasheet
+    /// measurements (`Some(true)`), from sample photographs rather than
+    /// a datasheet (`Some(false)`), or was left unstated (`None`).
+    pub manufacturer_data: Option<bool>,
 }
 
 /// The parametric density curves, a sum of normal CDFs per channel:
@@ -681,6 +685,7 @@ struct RawMetadata {
     copyright: Option<String>,
     created: Option<String>,
     license: Option<String>,
+    manufacturer_data: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -920,18 +925,17 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
 
     // A band the data does not cover is NaN, read downstream as no
     // sensitivity; but every layer must see some light.
-    // One emulsion's spectra, written as three, are its first column's.
-    let one_emulsion = |mut b: Box<[[f64; 3]; BANDS]>| {
-        if matches!(width, Width::Mono { .. }) {
-            b.iter_mut().for_each(|r| *r = [r[0]; 3]);
-        }
-        b
+    // One emulsion's spectra, written as one column or three, are
+    // widened to three.
+    let spectra_width = match channels {
+        Channels::Color => Width::Color,
+        Channels::Bw => Width::Mono { family: 1, at: 0 },
     };
-    let log_sensitivity = one_emulsion(bands_by_3("log_sensitivity", &d.log_sensitivity, true)?);
+    let log_sensitivity = bands_with("log_sensitivity", &d.log_sensitivity, spectra_width, true)?;
     if (0..3).any(|c| log_sensitivity.iter().all(|r| !r[c].is_finite())) {
         return Err("log_sensitivity: a layer with no number".into());
     }
-    let channel_density = one_emulsion(bands_by_3("channel_density", &d.channel_density, true)?);
+    let channel_density = bands_with("channel_density", &d.channel_density, spectra_width, true)?;
     let base_density = match &d.base_density {
         RawBands::Flat(v) if family <= 1 => bands("base_density", v)?,
         RawBands::Flat(_) => {
@@ -989,14 +993,21 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
             .density_curves_layers
             .iter()
             .map(|layers| {
-                if layers.len() != 3 {
-                    return Err("density_curves_layers: three sublayers a row wanted".to_string());
+                if layers.len() < 3 {
+                    return Err(
+                        "density_curves_layers: at least three sublayers a row wanted".to_string(),
+                    );
                 }
-                Ok([
-                    width.read("density_curves_layers", &layers[0], true)?,
-                    width.read("density_curves_layers", &layers[1], true)?,
-                    width.read("density_curves_layers", &layers[2], true)?,
-                ])
+                let l0 = width.read("density_curves_layers", &layers[0], true)?;
+                let l1 = width.read("density_curves_layers", &layers[1], true)?;
+                let mut l2 = width.read("density_curves_layers", &layers[2], true)?;
+                for extra in &layers[3..] {
+                    let e = width.read("density_curves_layers", extra, true)?;
+                    for c in 0..3 {
+                        l2[c] += e[c];
+                    }
+                }
+                Ok([l0, l1, l2])
             })
             .collect::<Result<Vec<_>, _>>()?;
         Some(rows)
@@ -1087,6 +1098,7 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
             copyright: md.copyright.unwrap_or_default(),
             created: md.created.unwrap_or_default(),
             license: md.license.unwrap_or_default(),
+            manufacturer_data: md.manufacturer_data,
         },
         log_sensitivity,
         channel_density,
@@ -1152,13 +1164,18 @@ fn triple(what: &str, row: &[Num], nan_ok: bool) -> Result<[f64; 3], String> {
     Ok(out)
 }
 
-fn bands_by_3(what: &str, v: &[Vec<Num>], nan_ok: bool) -> Result<Box<[[f64; 3]; BANDS]>, String> {
+fn bands_with(
+    what: &str,
+    v: &[Vec<Num>],
+    width: Width,
+    nan_ok: bool,
+) -> Result<Box<[[f64; 3]; BANDS]>, String> {
     if v.len() != BANDS {
         return Err(format!("{what}: {} rows, {BANDS} wanted", v.len()));
     }
     let mut out = Box::new([[0.0; 3]; BANDS]);
     for (o, row) in out.iter_mut().zip(v) {
-        *o = triple(what, row, nan_ok)?;
+        *o = width.read(what, row, nan_ok)?;
     }
     Ok(out)
 }
@@ -1420,6 +1437,59 @@ pub(crate) mod tests {
         broken(&|v| v["data"]["base_density"] = json!(vec![0.2; BANDS]));
         broken(&|v| v["data"]["development_time"] = json!(vec![1.0; 17]));
         broken(&|v| v["data"]["development_time"] = json!([4.0, null, 9.0]));
+    }
+
+    /// A black and white profile with single-column spectra (one number a
+    /// band, not three widened) and four sublayer curves (as Negs writes
+    /// its ported B&W stocks) widens its spectra to three channels and
+    /// folds the extra sublayer into the third slot.
+    #[test]
+    fn a_black_and_white_profile_with_one_column_spectra_and_four_sublayers_reads() {
+        let mut v = synthetic_bw_profile("bw4", BwKind::Negative, true);
+        for key in ["log_sensitivity", "channel_density"] {
+            for row in v["data"][key].as_array_mut().unwrap() {
+                let first = row[0].clone();
+                *row = json!([first]);
+            }
+        }
+        let mut want_fold = Vec::new();
+        for row in v["data"]["density_curves_layers"].as_array_mut().unwrap() {
+            let layers = row.as_array_mut().unwrap();
+            let third = layers[2].clone();
+            let extra = json!([0.05, 0.1, 0.15]);
+            want_fold.push(third[1].as_f64().unwrap() + 0.1);
+            layers.push(extra);
+        }
+        let p = parse(&v, "bw4").unwrap();
+        assert!(p.is_bw());
+        assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
+        assert_eq!(p.log_sensitivity[30], [p.log_sensitivity[30][0]; 3]);
+        assert_eq!(p.channel_density[30], [p.channel_density[30][0]; 3]);
+        let layers = p.density_curves_layers.as_ref().unwrap();
+        assert!((layers[40][2][0] - want_fold[40]).abs() < 1e-12);
+        assert_eq!(layers[40][2], [layers[40][2][0]; 3]);
+    }
+
+    /// `metadata.manufacturer_data` is kept as `Some(true)`, `Some(false)`,
+    /// or `None` when omitted, so sample-modelled profiles stay distinct
+    /// from datasheet-backed ones.
+    #[test]
+    fn metadata_keeps_manufacturer_data_flag() {
+        let mut v = synthetic_profile("flag_test", true);
+        assert_eq!(
+            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
+            None
+        );
+        v["metadata"]["manufacturer_data"] = json!(true);
+        assert_eq!(
+            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
+            Some(true)
+        );
+        v["metadata"]["manufacturer_data"] = json!(false);
+        assert_eq!(
+            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
+            Some(false)
+        );
     }
 
     #[test]
