@@ -1463,19 +1463,23 @@ pub(crate) mod tests {
 
     /// A black and white profile with single-column spectra (one number a
     /// band, not three widened) and four sublayer curves (as Negs writes
-    /// its ported B&W stocks) widens `log_sensitivity` as-is, splits
-    /// single-column `channel_density` across the three channels (`v / 3`),
-    /// honours `default_development_time`, and folds the extra sublayer
-    /// into the third slot.
+    /// its ported B&W stocks) widens `log_sensitivity` as-is, reads a
+    /// single-column `1.0` `channel_density` row identically to the
+    /// three-column `[1/3, 1/3, 1/3]` layout, honours
+    /// `default_development_time`, and folds the extra sublayer into the
+    /// third slot.
     #[test]
     fn a_black_and_white_profile_with_one_column_spectra_and_four_sublayers_reads() {
-        let mut v = synthetic_bw_profile("bw4", BwKind::Negative, true);
-        let orig_cd30 = v["data"]["channel_density"][30][0].as_f64().unwrap();
-        for key in ["log_sensitivity", "channel_density"] {
-            for row in v["data"][key].as_array_mut().unwrap() {
-                let first = row[0].clone();
-                *row = json!([first]);
-            }
+        let base = synthetic_bw_profile("bw4", BwKind::Negative, true);
+        let three_col = parse(&base, "bw4").unwrap();
+        let mut v = base;
+        for row in v["data"]["log_sensitivity"].as_array_mut().unwrap() {
+            let first = row[0].clone();
+            *row = json!([first]);
+        }
+        // Single-column total density (the sum of the three thirds, as Negs writes it).
+        for row in v["data"]["channel_density"].as_array_mut().unwrap() {
+            *row = json!([1.0]);
         }
         // `default_development_time` picks 4.0 min instead of middle (6.0).
         v["data"]["default_development_time"] = json!(4.0);
@@ -1491,10 +1495,8 @@ pub(crate) mod tests {
         assert!(p.is_bw());
         assert_eq!(p.development_time, Some(4.0));
         assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
-        assert_eq!(p.log_sensitivity[30], [p.log_sensitivity[30][0]; 3]);
-        for v in p.channel_density[30] {
-            assert!((v - orig_cd30 / 3.0).abs() < 1e-12);
-        }
+        assert_eq!(p.log_sensitivity[30], three_col.log_sensitivity[30]);
+        assert_eq!(p.channel_density, three_col.channel_density);
         let layers = p.density_curves_layers.as_ref().unwrap();
         assert!((layers[40][2][0] - want_fold[40]).abs() < 1e-12);
         assert_eq!(layers[40][2], [layers[40][2][0]; 3]);
