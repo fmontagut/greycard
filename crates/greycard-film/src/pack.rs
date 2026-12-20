@@ -763,6 +763,8 @@ struct RawData {
     #[serde(default)]
     density_curves_layers: Vec<Vec<Vec<Num>>>,
     density_curves_model: RawModel,
+    #[serde(default)]
+    default_development_time: Num,
     /// A black and white stock's development times, minutes.
     #[serde(default)]
     development_time: Option<Vec<Num>>,
@@ -908,7 +910,12 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
         return Err("a family of developments on a color stock".into());
     }
     let at = if family > 1 {
-        development.pick(&development_times)
+        match (development, d.default_development_time) {
+            (Development::Middle, Some(t)) if t.is_finite() => {
+                Development::Minutes(t).pick(&development_times)
+            }
+            _ => development.pick(&development_times),
+        }
     } else {
         0
     };
@@ -930,7 +937,20 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
     if (0..3).any(|c| log_sensitivity.iter().all(|r| !r[c].is_finite())) {
         return Err("log_sensitivity: a layer with no number".into());
     }
-    let channel_density = bands_with("channel_density", &d.channel_density, spectra_width, true)?;
+    let mut channel_density =
+        bands_with("channel_density", &d.channel_density, spectra_width, true)?;
+    // A single-column B&W `channel_density` holds the whole emulsion's
+    // spectral density (e.g. `[1.0]` per band). Downstream sums all
+    // three channels (`d0*cd0 + d1*cd1 + d2*cd2`), so widening 1 -> 3
+    // splits it equally (`v / 3.0`), matching darktable's pre-widened
+    // `[1/3, 1/3, 1/3]` three-column B&W profiles.
+    if channels == Channels::Bw {
+        for (dst, raw_row) in channel_density.iter_mut().zip(&d.channel_density) {
+            if raw_row.len() == 1 {
+                *dst = dst.map(|v| v / 3.0);
+            }
+        }
+    }
     let base_density = match &d.base_density {
         RawBands::Flat(v) if family <= 1 => bands("base_density", v)?,
         RawBands::Flat(_) => {
@@ -1443,30 +1463,38 @@ pub(crate) mod tests {
 
     /// A black and white profile with single-column spectra (one number a
     /// band, not three widened) and four sublayer curves (as Negs writes
-    /// its ported B&W stocks) widens its spectra to three channels and
-    /// folds the extra sublayer into the third slot.
+    /// its ported B&W stocks) widens `log_sensitivity` as-is, splits
+    /// single-column `channel_density` across the three channels (`v / 3`),
+    /// honours `default_development_time`, and folds the extra sublayer
+    /// into the third slot.
     #[test]
     fn a_black_and_white_profile_with_one_column_spectra_and_four_sublayers_reads() {
         let mut v = synthetic_bw_profile("bw4", BwKind::Negative, true);
+        let orig_cd30 = v["data"]["channel_density"][30][0].as_f64().unwrap();
         for key in ["log_sensitivity", "channel_density"] {
             for row in v["data"][key].as_array_mut().unwrap() {
                 let first = row[0].clone();
                 *row = json!([first]);
             }
         }
+        // `default_development_time` picks 4.0 min instead of middle (6.0).
+        v["data"]["default_development_time"] = json!(4.0);
         let mut want_fold = Vec::new();
         for row in v["data"]["density_curves_layers"].as_array_mut().unwrap() {
             let layers = row.as_array_mut().unwrap();
             let third = layers[2].clone();
             let extra = json!([0.05, 0.1, 0.15]);
-            want_fold.push(third[1].as_f64().unwrap() + 0.1);
+            want_fold.push(third[0].as_f64().unwrap() + 0.05);
             layers.push(extra);
         }
         let p = parse(&v, "bw4").unwrap();
         assert!(p.is_bw());
+        assert_eq!(p.development_time, Some(4.0));
         assert!(p.log_sensitivity[0].iter().all(|x| x.is_nan()));
         assert_eq!(p.log_sensitivity[30], [p.log_sensitivity[30][0]; 3]);
-        assert_eq!(p.channel_density[30], [p.channel_density[30][0]; 3]);
+        for v in p.channel_density[30] {
+            assert!((v - orig_cd30 / 3.0).abs() < 1e-12);
+        }
         let layers = p.density_curves_layers.as_ref().unwrap();
         assert!((layers[40][2][0] - want_fold[40]).abs() < 1e-12);
         assert_eq!(layers[40][2], [layers[40][2][0]; 3]);
