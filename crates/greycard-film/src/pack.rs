@@ -152,10 +152,6 @@ pub struct Metadata {
     pub copyright: String,
     pub created: String,
     pub license: String,
-    /// Whether the profile comes from manufacturer datasheet
-    /// measurements (`Some(true)`), from sample photographs rather than
-    /// a datasheet (`Some(false)`), or was left unstated (`None`).
-    pub manufacturer_data: Option<bool>,
 }
 
 /// The parametric density curves, a sum of normal CDFs per channel:
@@ -685,7 +681,6 @@ struct RawMetadata {
     copyright: Option<String>,
     created: Option<String>,
     license: Option<String>,
-    manufacturer_data: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -993,10 +988,18 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
             .density_curves_layers
             .iter()
             .map(|layers| {
-                if layers.len() < 3 {
-                    return Err(
-                        "density_curves_layers: at least three sublayers a row wanted".to_string(),
-                    );
+                // Each sublayer is its own grain layer downstream.
+                // Color profiles must carry exactly three; black and
+                // white profiles written with four components (as
+                // Negs's ported B&W stocks are) fold the extra
+                // sublayers into the third slot, approximating their
+                // grain into three layers.
+                let ok = match channels {
+                    Channels::Color => layers.len() == 3,
+                    Channels::Bw => layers.len() >= 3,
+                };
+                if !ok {
+                    return Err("density_curves_layers: three sublayers a row wanted".to_string());
                 }
                 let l0 = width.read("density_curves_layers", &layers[0], true)?;
                 let l1 = width.read("density_curves_layers", &layers[1], true)?;
@@ -1098,7 +1101,6 @@ fn convert(raw: RawProfile, stem: &str, development: Development) -> Result<Prof
             copyright: md.copyright.unwrap_or_default(),
             created: md.created.unwrap_or_default(),
             license: md.license.unwrap_or_default(),
-            manufacturer_data: md.manufacturer_data,
         },
         log_sensitivity,
         channel_density,
@@ -1468,28 +1470,16 @@ pub(crate) mod tests {
         let layers = p.density_curves_layers.as_ref().unwrap();
         assert!((layers[40][2][0] - want_fold[40]).abs() < 1e-12);
         assert_eq!(layers[40][2], [layers[40][2][0]; 3]);
-    }
 
-    /// `metadata.manufacturer_data` is kept as `Some(true)`, `Some(false)`,
-    /// or `None` when omitted, so sample-modelled profiles stay distinct
-    /// from datasheet-backed ones.
-    #[test]
-    fn metadata_keeps_manufacturer_data_flag() {
-        let mut v = synthetic_profile("flag_test", true);
-        assert_eq!(
-            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
-            None
-        );
-        v["metadata"]["manufacturer_data"] = json!(true);
-        assert_eq!(
-            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
-            Some(true)
-        );
-        v["metadata"]["manufacturer_data"] = json!(false);
-        assert_eq!(
-            parse(&v, "flag_test").unwrap().metadata.manufacturer_data,
-            Some(false)
-        );
+        // A color profile with four sublayers is still refused.
+        let mut color = synthetic_profile("color4", true);
+        for row in color["data"]["density_curves_layers"]
+            .as_array_mut()
+            .unwrap()
+        {
+            row.as_array_mut().unwrap().push(json!([0.1, 0.1, 0.1]));
+        }
+        assert!(parse(&color, "color4").is_err());
     }
 
     #[test]
