@@ -92,7 +92,7 @@ pub fn licenses() -> (Option<FileLicense>, Option<FileLicense>) {
     };
     let has = |e: &PackEntry, profiles: bool| {
         e.files.iter().any(|f| {
-            f.path.starts_with("profiles/") == profiles
+            (f.path.starts_with("profiles/") || f.path.starts_with("presets/")) == profiles
                 && f.path != greycard_film::pack::layout::LICENSE
         })
     };
@@ -286,7 +286,7 @@ mod tests {
             ),
             (
                 NEGS,
-                "https://raw.githubusercontent.com/noahhaasis/negs/d3d6a6ea26696e30e3494fb491b8285bb7a37c5f/data",
+                "https://raw.githubusercontent.com/noahhaasis/negs/980849c9d5b6ddcde4f85db2f0877c46f1576857/data",
             ),
         ]) {
             assert_eq!(list.len(), entry.files.len());
@@ -300,7 +300,7 @@ mod tests {
             bytes(),
             SPEKTRAFILM.bytes() + SPEKTRAFILM_BW.bytes() + NEGS.bytes()
         );
-        assert!((12_000_000..14_000_000).contains(&bytes()));
+        assert!((14_000_000..15_000_000).contains(&bytes()));
         assert!(offerable());
         // One line of licenses for both: the profiles' CC BY-SA 4.0 in
         // each, the rest the spektrafilm repository's.

@@ -479,12 +479,14 @@ fn params(scene_stops: f32, print_stops: f32, scan: bool) -> Params {
         return Params {
             exposure_ev: scene_stops as f64 + print_stops as f64,
             scan_film: true,
+            couplers_from_pack: true,
             ..Params::new()
         };
     }
     Params {
         exposure_ev: scene_stops as f64,
         print_exposure: 2f64.powf(print_stops as f64),
+        couplers_from_pack: true,
         ..Params::new()
     }
 }

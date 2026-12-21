@@ -138,7 +138,8 @@ impl PackEntry {
     pub fn licenses(&self) -> (Option<FileLicense>, Option<FileLicense>) {
         let one = |profiles: bool| {
             let mut of = self.files.iter().filter(|f| {
-                f.path.starts_with("profiles/") == profiles && f.path != pack::layout::LICENSE
+                (f.path.starts_with("profiles/") || f.path.starts_with("presets/")) == profiles
+                    && f.path != pack::layout::LICENSE
             });
             let first = of.next()?.license;
             (first != FileLicense::Unstated && of.all(|f| f.license == first)).then_some(first)
@@ -452,29 +453,106 @@ pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
     ],
 };
 
-/// Additional black and white film and paper profiles from Negs
-/// (five B&W films adapted from Fotufilm by MUAStudio Inc., plus Kodak
-/// Tri-X 400 and Ilford Multigrade RC prepared by Negs), pinned at one
-/// commit of `noahhaasis/negs`, fetched unmodified with the film data
-/// and read into [`SPEKTRAFILM`]'s pack ([`Store::load_with`]). Every
-/// profile is CC BY-SA 4.0, as each file's `metadata.license` and the
-/// repository's `data/FOTUFILM_LICENSE.txt` and
-/// `data/SPEKTRAFILM_LICENSE.txt` state.
+/// Additional black and white and slide profiles plus `presets/couplers.toml`
+/// from Negs (profiles adapted from Fotufilm by MUAStudio Inc. and
+/// datasheet-derived profiles prepared by Negs), pinned at one commit of
+/// `noahhaasis/negs`, fetched unmodified with the film data and read into
+/// [`SPEKTRAFILM`]'s pack ([`Store::load_with`]). Every file is CC BY-SA 4.0,
+/// as each file's `metadata.license` and the repository's
+/// `data/FOTUFILM_LICENSE.txt` and `data/SPEKTRAFILM_LICENSE.txt` state.
 pub const NEGS: PackEntry = PackEntry {
-    id: "negs-bw-d3d6a6e",
-    name: "Negs black and white film profiles (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
-    source: "Additional black and white film and paper profiles from Negs, https://github.com/noahhaasis/negs (data/ at d3d6a6e), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/d3d6a6ea26696e30e3494fb491b8285bb7a37c5f/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
+    id: "negs-bw-slides-980849c",
+    name: "Negs film profiles and coupler presets (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
+    source: "Additional black and white and slide profiles plus presets/couplers.toml from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
     upstream: Some(Upstream {
         raw: "https://raw.githubusercontent.com/noahhaasis/negs",
-        commit: "d3d6a6ea26696e30e3494fb491b8285bb7a37c5f",
+        commit: "980849c9d5b6ddcde4f85db2f0877c46f1576857",
         dir: "data",
     }),
     mirror: None,
     files: &[
         PackFile {
+            path: "presets/couplers.toml",
+            bytes: 7_561,
+            sha256: "43c6b9ca12e7cbd9f49bb33ecbaf0ed6c4ebf80327387c2deaebb1d25d40cc54",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/agfa_agfachrome_100.json",
+            bytes: 73_040,
+            sha256: "9b29e7dd61afac4a944737ec84d26d70698ecf614808acc6e32d0ba8289b3212",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/agfa_agfachrome_200.json",
+            bytes: 72_510,
+            sha256: "2926532e96a8c4b382ae9f3e591e4ff5b4a234b8ed492881a2b6b60147c92624",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/agfa_agfachrome_50.json",
+            bytes: 72_831,
+            sha256: "b38579c6f39a43d9291f661ca6dff250567e6e0dea2a68ad82ff22d98a584e43",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_64t_type_ii.json",
+            bytes: 160_221,
+            sha256: "ff4272b4a9dccc5fa3dba011ea307257e3a916e5d4c8f1bed5500ca3522ad308",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
             path: "profiles/fujifilm_acros_100_ii.json",
             bytes: 86_422,
             sha256: "15fbc8294c13677fc861526e9f17e4bfdc85a33418913406b81646f3fb0b9576",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_astia_100f.json",
+            bytes: 73_259,
+            sha256: "4ae2bffa8a61d6b410731f58e3ff743bff05186f24ab0b1eb0d9a635939dd79e",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_provia_400f.json",
+            bytes: 161_377,
+            sha256: "1eb0d135bf8f53592db146b309fa111fb9e6da8e62e782687843d49db7450687",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_provia_400x.json",
+            bytes: 158_429,
+            sha256: "aaca666a9e3513dd60866ba0e037c9876d58011026ba15e15bdd2b3ab216bf12",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_100.json",
+            bytes: 160_649,
+            sha256: "9b3aff077047b8769daabd3bb538838e2c5af0a7737eff35a632d584c3c24e9b",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_200.json",
+            bytes: 159_310,
+            sha256: "df0fc90c965bebc4ebaf5a41582c66e8ad17813ccd81442e165171094c482b91",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_sensia_400.json",
+            bytes: 159_322,
+            sha256: "9b21077edd08eda55168b549ff5108e24e98d02eef5a6ce718c014e167c6d4df",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_velvia_100f.json",
+            bytes: 159_898,
+            sha256: "a343ee561f89c4b0e9e40e4bdb8fa1f2a4700b13695aa0f2f0e3ddbd4569b8cd",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/fujifilm_velvia_50.json",
+            bytes: 72_047,
+            sha256: "166e55e8343d8e74965d176a64b93e92d6d3895647f001e2ff017f7fc902969d",
             license: CC_BY_SA_4,
         },
         PackFile {
@@ -499,6 +577,18 @@ pub const NEGS: PackEntry = PackEntry {
             path: "profiles/ilford_mgrc_deluxe_grade2.json",
             bytes: 69_155,
             sha256: "12c5cb28e875b687bcc9a21078b8c95b8faa4b5ba7051e13f71e2a60f0f308da",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_kodachrome_200.json",
+            bytes: 71_251,
+            sha256: "ffd72e753b7041279ee3d9631be4fbce6c1d1732a3df08acbc626a7f508adf6b",
+            license: CC_BY_SA_4,
+        },
+        PackFile {
+            path: "profiles/kodak_kodachrome_25.json",
+            bytes: 70_257,
+            sha256: "c6600945458075d317bcad8b0dd234913e99988c03f1fb491791d88019c5ddbf",
             license: CC_BY_SA_4,
         },
         PackFile {
@@ -942,23 +1032,25 @@ mod tests {
         assert!(note.contains(&format!("darktable-spektrafilm/blob/{}/LICENSE", up.commit)));
     }
 
-    /// The Negs entry: 7 additional B&W profiles at one whole commit, each
-    /// pinned, CC BY-SA 4.0, no file but profiles, none overlapping
-    /// `SPEKTRAFILM` or `SPEKTRAFILM_BW`.
+    /// The Negs entry: 7 additional B&W profiles, 14 datasheet-backed slide
+    /// profiles, and `presets/couplers.toml` at one whole commit, each
+    /// pinned, CC BY-SA 4.0, none overlapping `SPEKTRAFILM` or
+    /// `SPEKTRAFILM_BW`.
     #[test]
     fn the_negs_entry_is_whole() {
         let e = NEGS;
         assert!(PACKS.contains(&e));
         assert!(EXTRA_PROFILES.contains(&e));
         assert!(e.mirror.is_none());
-        assert_eq!(e.files.len(), 7);
+        assert_eq!(e.files.len(), 22);
         let mut paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
         paths.sort();
         paths.dedup();
         assert_eq!(paths.len(), e.files.len());
         for f in e.files {
             assert!(
-                f.path.starts_with("profiles/") && f.path.ends_with(".json"),
+                f.path == layout::COUPLERS_PRESETS
+                    || (f.path.starts_with("profiles/") && f.path.ends_with(".json")),
                 "{}",
                 f.path
             );
@@ -972,7 +1064,7 @@ mod tests {
             assert!(SPEKTRAFILM.files.iter().all(|b| b.path != f.path));
             assert!(SPEKTRAFILM_BW.files.iter().all(|b| b.path != f.path));
         }
-        assert!((500_000..700_000).contains(&e.bytes()));
+        assert!((2_000_000..2_500_000).contains(&e.bytes()));
         assert!(e.offerable());
         assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
         let up = e.upstream.unwrap();
