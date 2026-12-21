@@ -601,7 +601,6 @@ gamma_samelayer_rgb = [0.4, 0.4, 0.4]
         for (film, scan) in [("test_film", false), ("test_slide", true)] {
             let params = greycard_film::Params {
                 scan_film: scan,
-                couplers_from_pack: true,
                 ..greycard_film::Params::new()
             };
             let model = greycard_film::Model::new(&pack, film, "test_paper", &params).unwrap();

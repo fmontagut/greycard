@@ -418,7 +418,7 @@ pub const SPEKTRAFILM: PackEntry = PackEntry {
 /// pack 0.3.3): Double-X 5222, print film 2302, and Tri-X Reversal
 /// 7266, by Andrea Volpato, CC BY-SA 4.0 as the repository's LICENSE
 /// states. Profiles alone, read into [`SPEKTRAFILM`]'s pack
-/// ([`Store::load_with`]). The repository's LICENSE is not fetched: we
+/// ([`Store::load_with_couplers`]). The repository's LICENSE is not fetched: we
 /// have no copy to pin it from, so the note beside the files names the
 /// license and links it, in our own words.
 pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
@@ -628,7 +628,7 @@ pub const NEGS: PackEntry = PackEntry {
 pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, COUPLERS, SPEKTRAFILM_BW, NEGS];
 
 /// The entries of profiles alone read into [`SPEKTRAFILM`]'s pack when
-/// they are here ([`Store::load_with`]).
+/// they are here ([`Store::load_with_couplers`]).
 pub const EXTRA_PROFILES: &[PackEntry] = &[SPEKTRAFILM_BW, NEGS];
 
 /// The store tests hand in for the user's ([`Store::user`]).
@@ -749,24 +749,24 @@ impl Store {
         Ok(())
     }
 
-    /// `entry`'s `presets/couplers.toml` read into `pack`, checked
-    /// against the entry first ([`Pack::add_couplers_pinned`]).
-    pub fn add_couplers(&self, entry: &PackEntry, pack: &mut Pack) -> Result<(), Error> {
-        let pin: BTreeMap<String, String> = entry
-            .model_files()
-            .map(|f| (f.path.to_string(), f.sha256.to_string()))
-            .collect();
-        pack.add_couplers_pinned(&self.dir(entry), &pin)?;
-        log::info!("film pack {}: coupler presets added", entry.id);
-        Ok(())
+    fn add_extras(&self, extras: &[PackEntry], pack: &mut Pack) {
+        for extra in extras {
+            if !self.have(extra) {
+                log::info!("film pack {}: not here", extra.id);
+                continue;
+            }
+            if let Err(e) = self.add_profiles(extra, pack) {
+                log::warn!("film pack {}: left out: {e}", extra.id);
+            }
+        }
     }
 
     /// `base` read ([`Store::load`]), with required `couplers` read
-    /// into it ([`Store::add_couplers`]), and each of `extras` that is
-    /// here read into it ([`Store::add_profiles`]): missing or invalid
-    /// `base` or `couplers` is an error so every machine with film
-    /// renders the base stocks identically; optional profile extras
-    /// remain all-or-nothing and logged.
+    /// into it ([`Pack::add_couplers_pinned`]), and each of `extras`
+    /// that is here read into it ([`Store::add_profiles`]): missing or
+    /// invalid `base` or `couplers` is an error so every machine with
+    /// film renders the base stocks identically; optional profile
+    /// extras remain all-or-nothing and logged.
     pub fn load_with_couplers(
         &self,
         base: &PackEntry,
@@ -774,16 +774,13 @@ impl Store {
         extras: &[PackEntry],
     ) -> Result<Pack, Error> {
         let mut pack = self.load(base)?;
-        self.add_couplers(couplers, &mut pack)?;
-        for extra in extras {
-            if !self.have(extra) {
-                log::info!("film pack {}: not here", extra.id);
-                continue;
-            }
-            if let Err(e) = self.add_profiles(extra, &mut pack) {
-                log::warn!("film pack {}: left out: {e}", extra.id);
-            }
-        }
+        let pin: BTreeMap<String, String> = couplers
+            .model_files()
+            .map(|f| (f.path.to_string(), f.sha256.to_string()))
+            .collect();
+        pack.add_couplers_pinned(&self.dir(couplers), &pin)?;
+        log::info!("film pack {}: coupler presets added", couplers.id);
+        self.add_extras(extras, &mut pack);
         Ok(pack)
     }
 
@@ -794,15 +791,7 @@ impl Store {
     /// error.
     pub fn load_with(&self, base: &PackEntry, extras: &[PackEntry]) -> Result<Pack, Error> {
         let mut pack = self.load(base)?;
-        for extra in extras {
-            if !self.have(extra) {
-                log::info!("film pack {}: not here", extra.id);
-                continue;
-            }
-            if let Err(e) = self.add_profiles(extra, &mut pack) {
-                log::warn!("film pack {}: left out: {e}", extra.id);
-            }
-        }
+        self.add_extras(extras, &mut pack);
         Ok(pack)
     }
 }

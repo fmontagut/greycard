@@ -21,7 +21,7 @@ existing users to re-download the 12 MB `SPEKTRAFILM` pack. Negative
 gammas are clamped to zero on read so a malformed table cannot produce
 NaN on a slide.
 
-`NEGS` stays profiles-only (21 files: the 7 B&W stocks from §786 plus
+`NEGS` stays profiles-only (21 files: the 7 B&W stocks from PR #786 plus
 14 datasheet-backed color slides, pinned at `980849c` after the
 upstream `density_curves_layers` axis fix). Because only film edits
 change, `greycard_edit::key::FILM` moves from `"film-1"` to `"film-2"`,

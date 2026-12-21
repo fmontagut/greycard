@@ -525,10 +525,7 @@ impl Pack {
         files.push((layout::NEUTRAL_FILTERS.into(), limits::NEUTRAL_BYTES));
         files.push((layout::KG3.into(), limits::CSV_BYTES));
         files.push((layout::SPECTRA.into(), limits::SPECTRA_BYTES));
-        let want_couplers = match pin {
-            Some(p) => p.contains_key(layout::COUPLERS_PRESETS),
-            None => root.join(layout::COUPLERS_PRESETS).is_file(),
-        };
+        let want_couplers = pin.is_none() && root.join(layout::COUPLERS_PRESETS).is_file();
         if want_couplers {
             files.push((layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES));
         }
@@ -626,19 +623,8 @@ impl Pack {
         root: &Path,
         pin: &BTreeMap<String, String>,
     ) -> Result<(), Error> {
-        if pin.len() != 1 || !pin.contains_key(layout::COUPLERS_PRESETS) {
-            return Err(Error::Mismatch {
-                file: layout::COUPLERS_PRESETS.into(),
-                why: "only presets/couplers.toml wanted".into(),
-            });
-        }
-        if self.hashes.contains_key(layout::COUPLERS_PRESETS) {
-            return Err(Error::Mismatch {
-                file: layout::COUPLERS_PRESETS.into(),
-                why: "presets/couplers.toml already loaded".into(),
-            });
-        }
         let files = vec![(layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES)];
+        exactly_pinned(&files, pin)?;
         let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
         let couplers = CouplersPresets::from_toml(&bytes[layout::COUPLERS_PRESETS])?;
         self.couplers = Some(couplers);

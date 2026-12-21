@@ -314,22 +314,12 @@ fn correction(silver: [f64; 3], m: &[[f64; 3]; 3]) -> [f64; 3] {
 
 /// The curves before the couplers: those that, with the couplers'
 /// inhibition taken out of the exposure, give the profile's own curves
-/// back on a grey ramp. A NaN in the curves stays NaN at its own point,
-/// and is left out of the other channels' axes it would spoil (its
-/// row's inhibition is NaN for all three), as [`Curves::new`] leaves
-/// such points out.
+/// back on a grey ramp. With optional Langmuir saturation: donor-side
+/// for negatives (`!positive`), receiver-side for positives. A NaN in
+/// the curves stays NaN at its own point, and is left out of the other
+/// channels' axes it would spoil (its row's inhibition is NaN for all
+/// three), as [`Curves::new`] leaves such points out.
 pub fn curves_before_couplers(
-    log_exposure: &[f64],
-    curves: &[[f64; 3]],
-    m: &[[f64; 3]; 3],
-    positive: bool,
-) -> Vec<[f64; 3]> {
-    curves_before_couplers_with(log_exposure, curves, m, None, positive)
-}
-
-/// [`curves_before_couplers`] with optional Langmuir saturation:
-/// donor-side for negatives (`!positive`), receiver-side for positives.
-pub fn curves_before_couplers_with(
     log_exposure: &[f64],
     curves: &[[f64; 3]],
     m: &[[f64; 3]; 3],
@@ -423,13 +413,8 @@ impl FilmDevelop {
                     }
                 }
             });
-            let before = curves_before_couplers_with(
-                log_exposure,
-                &norm,
-                &matrix,
-                langmuir.as_ref(),
-                positive,
-            );
+            let before =
+                curves_before_couplers(log_exposure, &norm, &matrix, langmuir.as_ref(), positive);
             DevelopCouplers {
                 before: Curves::new(log_exposure, &before, gamma),
                 matrix,
@@ -609,7 +594,7 @@ mod tests {
         // numbers elsewhere.
         let m = Couplers::for_film("x", Polarity::Negative).matrix();
         for positive in [false, true] {
-            let before = curves_before_couplers(&le, &curves, &m, positive);
+            let before = curves_before_couplers(&le, &curves, &m, None, positive);
             assert!(before[1][0].is_nan() && before[2][1].is_nan());
             assert!(before[0].iter().all(|v| v.is_finite()), "{before:?}");
             assert!(before[3].iter().all(|v| v.is_finite()), "{before:?}");

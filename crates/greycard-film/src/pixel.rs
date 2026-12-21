@@ -97,10 +97,6 @@ pub struct Params {
     pub couplers: bool,
     /// `film_render.dir_couplers.amount`.
     pub coupler_amount: f64,
-    /// When true and the pack ships `presets/couplers.toml`, use its
-    /// per-stock gammas and Langmuir DIR saturation; false keeps the
-    /// hardcoded linear gammas.
-    pub couplers_from_pack: bool,
     /// `settings.apply_hanatos2025_adaptation_window`.
     pub window: bool,
     /// `io.input_gamut_compress`: the knee, or None for off.
@@ -141,7 +137,6 @@ impl Params {
             density_curve_gamma: 1.0,
             couplers: true,
             coupler_amount: 1.0,
-            couplers_from_pack: false,
             window: true,
             input_compress: Some(gamut::INPUT_KNEE),
             output_compress: OutputCompress::default(),
@@ -342,16 +337,9 @@ impl Model {
             |k| Exposing::new(pack, k),
         )?;
         let input = upsample::input_matrix(params.input, exposing.ref_xy);
-        let couplers = params.couplers.then(|| {
-            let base = if params.couplers_from_pack {
-                pack.couplers_for(f)
-            } else {
-                Couplers::for_profile(f)
-            };
-            Couplers {
-                amount: params.coupler_amount,
-                ..base
-            }
+        let couplers = params.couplers.then(|| Couplers {
+            amount: params.coupler_amount,
+            ..pack.couplers_for(f)
         });
         let develop = FilmDevelop::new(
             &f.log_exposure,
