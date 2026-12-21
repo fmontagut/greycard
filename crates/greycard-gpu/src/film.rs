@@ -557,28 +557,37 @@ mod tests {
     /// slide (receiver saturation).
     #[test]
     fn langmuir_couplers_match_cpu_on_gpu() {
-        let Some(ctx) = crate::Context::own().ok() else {
-            return;
+        let ctx = match crate::Context::own() {
+            Ok(c) => c,
+            Err(e) => {
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "the GPU film has nothing to run on ({e}) and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("skipping GPU film Langmuir test: {e}");
+                return;
+            }
         };
         let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+        // Made-up numbers, not from presets/couplers.toml.
         let toml = br#"
 [defaults.color.positive]
-gamma_samelayer_rgb = [0.22, 0.10, 0.26]
-gamma_interlayer_r_to_gb = [0.14, 0.15]
-gamma_interlayer_g_to_rb = [0.05, 0.08]
-gamma_interlayer_b_to_rg = [0.06, 0.24]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+gamma_interlayer_r_to_gb = [0.2, 0.1]
+gamma_interlayer_g_to_rb = [0.1, 0.2]
+gamma_interlayer_b_to_rg = [0.1, 0.3]
 
 [defaults.color.negative]
-gamma_samelayer_rgb = [0.51, 0.59, 0.28]
-gamma_interlayer_r_to_gb = [0.40, 0.25]
-gamma_interlayer_g_to_rb = [0.22, 0.43]
-gamma_interlayer_b_to_rg = [0.18, 0.18]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+gamma_interlayer_r_to_gb = [0.3, 0.2]
+gamma_interlayer_g_to_rb = [0.2, 0.3]
+gamma_interlayer_b_to_rg = [0.1, 0.2]
 
 [defaults.bw.positive]
-gamma_samelayer_rgb = [0.22, 0.22, 0.22]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
 
 [defaults.bw.negative]
-gamma_samelayer_rgb = [0.35, 0.35, 0.35]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
 "#;
         pack.couplers = Some(greycard_film::pack::CouplersPresets::from_toml(toml).unwrap());
         let samples = [

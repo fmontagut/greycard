@@ -376,7 +376,7 @@ impl SpectraTable {
 /// (upstream `spektrafilm` `experimental` `28bf883`, CC BY-SA 4.0).
 /// Lookup follows `_apply_couplers_preset`:
 /// `defaults.<color|bw>.<positive|negative>`, then
-/// `defaults.color.negative.cine.<tungsten|daylight>` for colour cine
+/// `defaults.color.negative.cine.<tungsten|daylight>` for color cine
 /// negatives, then `[<stock_id>]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CouplersPresets {
@@ -464,7 +464,7 @@ fn toml_arr<const N: usize>(t: &toml::Table, key: &str) -> Option<[f64; N]> {
         if !x.is_finite() {
             return None;
         }
-        *dst = x;
+        *dst = x.max(0.0);
     }
     Some(out)
 }
@@ -566,23 +566,23 @@ impl Pack {
         })
     }
 
-    /// Profiles (and optionally `presets/couplers.toml`) from another
-    /// source added to the pack: every `profiles/*.json` under `root`,
-    /// which must be exactly the pinned files, each of its hash, read
-    /// and hashed before any is parsed, as [`Pack::open_pinned`] reads.
-    /// None may be a stock the pack has already. All or nothing: on an
-    /// error the pack is as it was. The files' hashes join
-    /// [`Pack::hashes`], so the pack's id moves with them.
+    /// Profiles from another source added to the pack: every
+    /// `profiles/*.json` under `root`, which must be exactly the pinned
+    /// files, each of its hash, read and hashed before any is parsed, as
+    /// [`Pack::open_pinned`] reads. None may be a stock the pack has
+    /// already. All or nothing: on an error the pack is as it was. The
+    /// files' hashes join [`Pack::hashes`], so the pack's id moves with
+    /// them.
     pub fn add_profiles_pinned(
         &mut self,
         root: &Path,
         pin: &BTreeMap<String, String>,
     ) -> Result<(), Error> {
         let prefix = format!("{}/", layout::PROFILES);
-        if let Some(other) = pin.keys().find(|p| {
-            p.as_str() != layout::COUPLERS_PRESETS
-                && (!p.starts_with(&prefix) || !p.ends_with(".json"))
-        }) {
+        if let Some(other) = pin
+            .keys()
+            .find(|p| !p.starts_with(&prefix) || !p.ends_with(".json"))
+        {
             return Err(Error::Mismatch {
                 file: other.clone(),
                 why: "not a profile".into(),
@@ -595,14 +595,10 @@ impl Pack {
                 why: format!("over {} profiles", limits::PROFILES),
             });
         }
-        let mut files: Vec<(String, u64)> = stems
+        let files: Vec<(String, u64)> = stems
             .iter()
             .map(|stem| (format!("{prefix}{stem}.json"), limits::PROFILE_BYTES))
             .collect();
-        let has_couplers = pin.contains_key(layout::COUPLERS_PRESETS);
-        if has_couplers {
-            files.push((layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES));
-        }
         exactly_pinned(&files, pin)?;
         let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
         let mut added = BTreeMap::new();
@@ -617,17 +613,35 @@ impl Pack {
             }
             added.insert(p.id.clone(), p);
         }
-        let couplers = if has_couplers {
-            Some(CouplersPresets::from_toml(
-                &bytes[layout::COUPLERS_PRESETS],
-            )?)
-        } else {
-            None
-        };
         self.profiles.extend(added);
-        if let Some(c) = couplers {
-            self.couplers = Some(c);
+        self.hashes.extend(hashes);
+        Ok(())
+    }
+
+    /// Required `presets/couplers.toml` read into the pack against a
+    /// pin of that single file: hashed before parsing, all or nothing.
+    /// Its hash joins [`Pack::hashes`], so the pack's id moves with it.
+    pub fn add_couplers_pinned(
+        &mut self,
+        root: &Path,
+        pin: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        if pin.len() != 1 || !pin.contains_key(layout::COUPLERS_PRESETS) {
+            return Err(Error::Mismatch {
+                file: layout::COUPLERS_PRESETS.into(),
+                why: "only presets/couplers.toml wanted".into(),
+            });
         }
+        if self.hashes.contains_key(layout::COUPLERS_PRESETS) {
+            return Err(Error::Mismatch {
+                file: layout::COUPLERS_PRESETS.into(),
+                why: "presets/couplers.toml already loaded".into(),
+            });
+        }
+        let files = vec![(layout::COUPLERS_PRESETS.into(), limits::PRESETS_BYTES)];
+        let (hashes, bytes) = read_hashed(root, files, Some(pin))?;
+        let couplers = CouplersPresets::from_toml(&bytes[layout::COUPLERS_PRESETS])?;
+        self.couplers = Some(couplers);
         self.hashes.extend(hashes);
         Ok(())
     }
@@ -1698,6 +1712,10 @@ gamma_samelayer_rgb = [0.25, 0.25, 0.25]
 [test_film]
 gamma_samelayer_rgb = [0.95, 0.9, 0.75]
 gamma_interlayer_r_to_gb = [0.8, 0.2]
+
+[neg_clamp]
+gamma_samelayer_rgb = [-0.2, 0.3, -0.5]
+gamma_interlayer_r_to_gb = [-0.1, 0.2]
 "#;
         let presets = CouplersPresets::from_toml(toml).unwrap();
 
@@ -1709,12 +1727,12 @@ gamma_interlayer_r_to_gb = [0.8, 0.2]
         assert_eq!(c.r_to_gb, [0.8, 0.2]);
         assert_eq!(c.g_to_rb, [0.5, 0.4]);
 
-        // 2. Colour negative fallback to [defaults.color.negative].
+        // 2. Color negative fallback to [defaults.color.negative].
         let other = parse(&synthetic_profile("other_neg", true), "other_neg").unwrap();
         let c = presets.for_profile(&other);
         assert_eq!(c.samelayer, [0.7, 0.7, 0.5]);
 
-        // 3. Colour cine negative picks daylight vs tungsten branch.
+        // 3. Color cine negative picks daylight vs tungsten branch.
         let mut cine_v = synthetic_profile("cine_500t", true);
         cine_v["info"]["use"] = json!("cine");
         cine_v["info"]["reference_illuminant"] = json!("BB3200");
@@ -1748,7 +1766,13 @@ gamma_interlayer_r_to_gb = [0.8, 0.2]
         assert_eq!(c.g_to_rb, [0.0, 0.0]);
         assert_eq!(c.b_to_rg, [0.0, 0.0]);
 
-        // 6. Missing required defaults or malformed TOML are refused.
+        // 6. Negative gammas clamp to 0 on read.
+        let neg_clamp = parse(&synthetic_profile("neg_clamp", true), "neg_clamp").unwrap();
+        let c = presets.for_profile(&neg_clamp);
+        assert_eq!(c.samelayer, [0.0, 0.3, 0.0]);
+        assert_eq!(c.r_to_gb, [0.0, 0.2]);
+
+        // 7. Missing required defaults or malformed TOML are refused.
         assert!(CouplersPresets::from_toml(b"[defaults.color.negative]\n").is_err());
         assert!(CouplersPresets::from_toml(b"[defaults.color.negative\n").is_err());
     }

@@ -453,17 +453,41 @@ pub const SPEKTRAFILM_BW: PackEntry = PackEntry {
     ],
 };
 
-/// Additional black and white and slide profiles plus `presets/couplers.toml`
-/// from Negs (profiles adapted from Fotufilm by MUAStudio Inc. and
-/// datasheet-derived profiles prepared by Negs), pinned at one commit of
+/// Per-stock DIR-coupler gamma presets (`presets/couplers.toml`) from
+/// Negs (`spektrafilm` `experimental` `28bf883` base tables plus the
+/// anti-folding entries for the ported slides), pinned at one commit of
+/// `noahhaasis/negs`, fetched unmodified as required base film data
+/// alongside [`SPEKTRAFILM`] ([`Store::load_with_couplers`]). CC BY-SA 4.0.
+pub const COUPLERS: PackEntry = PackEntry {
+    id: "negs-couplers-980849c",
+    name: "DIR coupler presets (spektrafilm / Negs)",
+    source: "presets/couplers.toml from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), adapted from spektrafilm by Andrea Volpato (experimental 28bf883) with ported-slide entries, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/SPEKTRAFILM_LICENSE.txt)",
+    upstream: Some(Upstream {
+        raw: "https://raw.githubusercontent.com/noahhaasis/negs",
+        commit: "980849c9d5b6ddcde4f85db2f0877c46f1576857",
+        dir: "data",
+    }),
+    mirror: None,
+    files: &[PackFile {
+        path: "presets/couplers.toml",
+        bytes: 7_561,
+        sha256: "43c6b9ca12e7cbd9f49bb33ecbaf0ed6c4ebf80327387c2deaebb1d25d40cc54",
+        license: CC_BY_SA_4,
+    }],
+};
+
+/// Additional black and white and slide profiles from Negs (profiles
+/// adapted from Fotufilm by MUAStudio Inc. and datasheet-derived
+/// profiles prepared by Negs), pinned at one commit of
 /// `noahhaasis/negs`, fetched unmodified with the film data and read into
-/// [`SPEKTRAFILM`]'s pack ([`Store::load_with`]). Every file is CC BY-SA 4.0,
-/// as each file's `metadata.license` and the repository's
-/// `data/FOTUFILM_LICENSE.txt` and `data/SPEKTRAFILM_LICENSE.txt` state.
+/// [`SPEKTRAFILM`]'s pack ([`Store::load_with_couplers`]). Every file
+/// is CC BY-SA 4.0, as each file's `metadata.license` and the
+/// repository's `data/FOTUFILM_LICENSE.txt` and
+/// `data/SPEKTRAFILM_LICENSE.txt` state.
 pub const NEGS: PackEntry = PackEntry {
     id: "negs-bw-slides-980849c",
-    name: "Negs film profiles and coupler presets (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
-    source: "Additional black and white and slide profiles plus presets/couplers.toml from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
+    name: "Negs film profiles (Negs, Fotufilm / MUAStudio, Andrea Volpato)",
+    source: "Additional black and white and slide profiles from Negs, https://github.com/noahhaasis/negs (data/ at 980849c), including profiles adapted from Fotufilm by MUAStudio Inc. (https://fotufilm.com) and datasheet profiles in spektrafilm's format, under CC BY-SA 4.0 (https://github.com/noahhaasis/negs/blob/980849c9d5b6ddcde4f85db2f0877c46f1576857/data/FOTUFILM_LICENSE.txt and data/SPEKTRAFILM_LICENSE.txt)",
     upstream: Some(Upstream {
         raw: "https://raw.githubusercontent.com/noahhaasis/negs",
         commit: "980849c9d5b6ddcde4f85db2f0877c46f1576857",
@@ -471,12 +495,6 @@ pub const NEGS: PackEntry = PackEntry {
     }),
     mirror: None,
     files: &[
-        PackFile {
-            path: "presets/couplers.toml",
-            bytes: 7_561,
-            sha256: "43c6b9ca12e7cbd9f49bb33ecbaf0ed6c4ebf80327387c2deaebb1d25d40cc54",
-            license: CC_BY_SA_4,
-        },
         PackFile {
             path: "profiles/agfa_agfachrome_100.json",
             bytes: 73_040,
@@ -607,7 +625,7 @@ pub const NEGS: PackEntry = PackEntry {
 };
 
 /// The packs this build knows, newest first.
-pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, SPEKTRAFILM_BW, NEGS];
+pub const PACKS: &[PackEntry] = &[SPEKTRAFILM, COUPLERS, SPEKTRAFILM_BW, NEGS];
 
 /// The entries of profiles alone read into [`SPEKTRAFILM`]'s pack when
 /// they are here ([`Store::load_with`]).
@@ -729,6 +747,44 @@ impl Store {
             entry.files.len()
         );
         Ok(())
+    }
+
+    /// `entry`'s `presets/couplers.toml` read into `pack`, checked
+    /// against the entry first ([`Pack::add_couplers_pinned`]).
+    pub fn add_couplers(&self, entry: &PackEntry, pack: &mut Pack) -> Result<(), Error> {
+        let pin: BTreeMap<String, String> = entry
+            .model_files()
+            .map(|f| (f.path.to_string(), f.sha256.to_string()))
+            .collect();
+        pack.add_couplers_pinned(&self.dir(entry), &pin)?;
+        log::info!("film pack {}: coupler presets added", entry.id);
+        Ok(())
+    }
+
+    /// `base` read ([`Store::load`]), with required `couplers` read
+    /// into it ([`Store::add_couplers`]), and each of `extras` that is
+    /// here read into it ([`Store::add_profiles`]): missing or invalid
+    /// `base` or `couplers` is an error so every machine with film
+    /// renders the base stocks identically; optional profile extras
+    /// remain all-or-nothing and logged.
+    pub fn load_with_couplers(
+        &self,
+        base: &PackEntry,
+        couplers: &PackEntry,
+        extras: &[PackEntry],
+    ) -> Result<Pack, Error> {
+        let mut pack = self.load(base)?;
+        self.add_couplers(couplers, &mut pack)?;
+        for extra in extras {
+            if !self.have(extra) {
+                log::info!("film pack {}: not here", extra.id);
+                continue;
+            }
+            if let Err(e) = self.add_profiles(extra, &mut pack) {
+                log::warn!("film pack {}: left out: {e}", extra.id);
+            }
+        }
+        Ok(pack)
     }
 
     /// `base` read ([`Store::load`]), with each of `extras` that is
@@ -1032,25 +1088,90 @@ mod tests {
         assert!(note.contains(&format!("darktable-spektrafilm/blob/{}/LICENSE", up.commit)));
     }
 
-    /// The Negs entry: 7 additional B&W profiles, 14 datasheet-backed slide
-    /// profiles, and `presets/couplers.toml` at one whole commit, each
-    /// pinned, CC BY-SA 4.0, none overlapping `SPEKTRAFILM` or
-    /// `SPEKTRAFILM_BW`.
+    /// The couplers entry: `presets/couplers.toml` alone at one whole
+    /// commit, CC BY-SA 4.0, required by [`Store::load_with_couplers`].
+    #[test]
+    fn the_couplers_entry_is_whole_and_required_by_load_with_couplers() {
+        let e = COUPLERS;
+        assert!(PACKS.contains(&e));
+        assert!(!EXTRA_PROFILES.contains(&e));
+        assert!(e.mirror.is_none());
+        assert_eq!(e.files.len(), 1);
+        let f = e.files[0];
+        assert_eq!(f.path, layout::COUPLERS_PRESETS);
+        assert_eq!(f.sha256.len(), 64);
+        assert!(
+            f.sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(f.license, CC_BY_SA_4);
+        assert!(e.offerable());
+        assert_eq!(e.licenses(), (Some(CC_BY_SA_4), None));
+        let up = e.upstream.unwrap();
+        assert_eq!(up.commit.len(), 40);
+        assert!(e.id.ends_with(&up.commit[..7]));
+
+        let root = scratch("couplers-req");
+        let store = Store::at(&root);
+        let base = synthetic_pack(&store.dir(&PackEntry {
+            id: "test-pack",
+            ..SPEKTRAFILM
+        }));
+        let couplers_dir = store.dir(&PackEntry {
+            id: "test-couplers",
+            ..COUPLERS
+        });
+        // Made-up numbers, not from presets/couplers.toml.
+        let toml = br#"
+[defaults.color.positive]
+gamma_samelayer_rgb = [0.3, 0.2, 0.4]
+[defaults.color.negative]
+gamma_samelayer_rgb = [0.6, 0.5, 0.4]
+[defaults.bw.positive]
+gamma_samelayer_rgb = [0.2, 0.2, 0.2]
+[defaults.bw.negative]
+gamma_samelayer_rgb = [0.4, 0.4, 0.4]
+"#;
+        let couplers = PackEntry {
+            id: "test-couplers",
+            files: Box::leak(
+                vec![PackFile {
+                    path: layout::COUPLERS_PRESETS,
+                    bytes: toml.len() as u64,
+                    sha256: Box::leak(pack::sha256_hex(toml).into_boxed_str()),
+                    license: CC_BY_SA_4,
+                }]
+                .into_boxed_slice(),
+            ),
+            ..COUPLERS
+        };
+        assert!(store.load_with_couplers(&base, &couplers, &[]).is_err());
+        write(&couplers_dir, layout::COUPLERS_PRESETS, toml);
+        let pack = store.load_with_couplers(&base, &couplers, &[]).unwrap();
+        assert!(pack.couplers.is_some());
+        assert!(base.is_in(&pack) && couplers.is_in(&pack));
+        assert_ne!(pack.id(), base.pack_id());
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The Negs entry: 7 additional B&W profiles and 14 datasheet-backed
+    /// slide profiles at one whole commit, each pinned, CC BY-SA 4.0,
+    /// profiles only, none overlapping `SPEKTRAFILM` or `SPEKTRAFILM_BW`.
     #[test]
     fn the_negs_entry_is_whole() {
         let e = NEGS;
         assert!(PACKS.contains(&e));
         assert!(EXTRA_PROFILES.contains(&e));
         assert!(e.mirror.is_none());
-        assert_eq!(e.files.len(), 22);
+        assert_eq!(e.files.len(), 21);
         let mut paths: Vec<&str> = e.files.iter().map(|f| f.path).collect();
         paths.sort();
         paths.dedup();
         assert_eq!(paths.len(), e.files.len());
         for f in e.files {
             assert!(
-                f.path == layout::COUPLERS_PRESETS
-                    || (f.path.starts_with("profiles/") && f.path.ends_with(".json")),
+                f.path.starts_with("profiles/") && f.path.ends_with(".json"),
                 "{}",
                 f.path
             );

@@ -98,8 +98,8 @@ pub struct Params {
     /// `film_render.dir_couplers.amount`.
     pub coupler_amount: f64,
     /// When true and the pack ships `presets/couplers.toml`, use its
-    /// per-stock gammas and Langmuir DIR saturation (process >= 12);
-    /// false keeps the legacy linear hardcoded gammas.
+    /// per-stock gammas and Langmuir DIR saturation; false keeps the
+    /// hardcoded linear gammas.
     pub couplers_from_pack: bool,
     /// `settings.apply_hanatos2025_adaptation_window`.
     pub window: bool,
