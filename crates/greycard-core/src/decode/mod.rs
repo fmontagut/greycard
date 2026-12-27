@@ -44,9 +44,11 @@ pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
 pub use style::{
-    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, DngStart, IfdFacts, Maker, MapFacts,
-    dng_facts_stream, exposure_lift_path, exposure_lift_stream,
-    focal_length_35mm_path as focal_length_35mm, style_debug_path, style_debug_stream,
+    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, DngStart, ExternalJpegStyle,
+    FujifilmRawRef, IfdFacts, Maker, MapFacts, dng_facts_stream, exposure_lift_path,
+    exposure_lift_stream, focal_length_35mm_path as focal_length_35mm, read_fujifilm_external_jpeg,
+    read_fujifilm_external_jpeg_with_ref, read_fujifilm_raw_ref, style_debug_path,
+    style_debug_stream,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use style::{LIFT_HEAD_READS, lift_heads_read_under};
@@ -68,6 +70,28 @@ pub trait Decoder {
 /// `rawler_backend::preview_path`.
 pub fn preview_path(path: impl AsRef<Path>) -> Result<Option<(image::RgbImage, Orientation)>> {
     rawler_backend::preview_path(path.as_ref())
+}
+
+/// A standalone JPEG file decoded to RGB alongside its EXIF orientation,
+/// for matching against an external camera JPEG beside a raw. When
+/// `long_edge` is set and the JPEG exceeds it, downscales in `u8` before
+/// returning so full-resolution 40–100 MP exports avoid huge `f32`
+/// buffers downstream.
+pub fn jpeg_preview_path(
+    path: impl AsRef<Path>,
+    long_edge: Option<u32>,
+) -> Result<(image::RgbImage, Orientation)> {
+    let path = path.as_ref();
+    let orientation = style::jpeg_orientation_path(path);
+    let mut img = image::open(path)
+        .map_err(|e| crate::error::Error::Decode(format!("{}: {e}", path.display())))?;
+    if let Some(max) = long_edge {
+        let (w, h) = (img.width(), img.height());
+        if w.max(h) > max {
+            img = img.resize(max, max, image::imageops::FilterType::Triangle);
+        }
+    }
+    Ok((img.to_rgb8(), orientation))
 }
 
 /// [`preview_path`] for a picture made `long_edge` or smaller: a file

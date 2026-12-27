@@ -446,15 +446,22 @@ fn survey(
 fn from_index(path: &Path, folder: &Path) -> Option<Survey> {
     let lib = greycard_library::Library::open_read_only(path).ok()?;
     let canonical = dunce::canonicalize(folder).ok()?;
-    let raws: Vec<PathBuf> = std::fs::read_dir(&canonical)
+    let entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.is_file()
-                && greycard_core::decode::is_raw_path(p)
-                && !greycard_core::decode::is_hidden(p)
-        })
+        .filter(|p| p.is_file() && !greycard_core::decode::is_hidden(p))
         .collect();
+    let raws: Vec<PathBuf> = entries
+        .iter()
+        .filter(|p| greycard_core::decode::is_raw_path(p))
+        .cloned()
+        .collect();
+    // If any sibling JPEG pairs with a Fujifilm raw in this folder,
+    // read the folder directly via `survey_files` so external JPEGs
+    // beside the raws are discovered without indexing JPEGs in SQLite.
+    if fit::has_paired_jpeg(&entries) {
+        return None;
+    }
     if !indexed_whole(&lib.ids_of(&raws).ok()?) {
         return None;
     }
@@ -1613,6 +1620,8 @@ mod tests {
                     taken: None,
                     lens: None,
                     fixed: i < fixed,
+                    jpeg: None,
+                    lift: None,
                 })
                 .collect(),
             look: None,
@@ -1972,6 +1981,33 @@ mod tests {
         assert!(found.groups.is_empty());
         assert_eq!(found.no_style, 1);
         std::fs::write(shoot.join("b.CR3"), b"not a raw either").unwrap();
+        assert_eq!(from_index(&db, &shoot), None);
+        drop(lib);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A folder with a Fujifilm `.RAF` and a paired sibling `.jpg`
+    /// bypasses the index so [`fit::survey_files`] discovers external
+    /// JPEGs beside the raws; an unpaired JPEG does not bypass it.
+    #[test]
+    fn a_folder_with_a_paired_fujifilm_jpeg_bypasses_the_index() {
+        let dir = std::env::temp_dir().join(format!(
+            "greycard-match-ext-index-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        std::fs::write(shoot.join("DSCH0001.RAF"), b"not a raw").unwrap();
+        std::fs::write(shoot.join("OTHER.jpg"), b"unpaired").unwrap();
+        let db = dir.join("library.sqlite");
+        let mut lib = greycard_library::Library::open(&db).unwrap();
+        lib.index_folder(&shoot, &mut |_| {}).unwrap();
+        assert!(from_index(&db, &shoot).is_some());
+        std::fs::write(shoot.join("DSCH0001(1).jpg"), b"paired").unwrap();
         assert_eq!(from_index(&db, &shoot), None);
         drop(lib);
         crate::testing::remove_dir_retry(&dir);
