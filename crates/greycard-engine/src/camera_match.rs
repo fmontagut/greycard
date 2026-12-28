@@ -2199,16 +2199,17 @@ pub struct Choices<'a> {
     pub scope: Scope,
 }
 
-/// Run the camera match over `groups`, writing into the look store at
-/// `store`: each group with enough frames developed, fitted and
-/// written, then each without enough given a borrowed table or a
-/// reason. `progress` hears every frame and every group's result;
-/// `cancel` is looked at between frames, and a canceled run writes
-/// nothing more.
-/// Maximum number of shrunk (`LONG_EDGE`) [`FrameDevelop`] instances
-/// kept in memory across groups that share raws during a single [`run`]
-/// (~33 MB each at `2048×1365`, ~1.6 GB worst-case).
+/// The most shrunk (`LONG_EDGE`) develops kept across groups that share
+/// raws during a single [`run`]: 33.5 MB each at `2048×1365`, 1.6 GB in
+/// all.
 const DEVELOP_CACHE_CAP: usize = 48;
+
+/// What the develops kept may hold on a machine of `physical` bytes: an
+/// eighth of them, under [`DEVELOP_CACHE_CAP`]. None where the memory is
+/// not known, and each is made again.
+fn develop_cache_budget(physical: Option<u64>) -> u64 {
+    physical.unwrap_or(0) / 8
+}
 
 /// Reuses shrunk (`LONG_EDGE`) develops across groups in one [`run`]
 /// that share the same raw files (such as multiple external-JPEG
@@ -2218,11 +2219,15 @@ const DEVELOP_CACHE_CAP: usize = 48;
 struct DevelopCache<T = crate::worker::FrameDevelop> {
     remaining: HashMap<PathBuf, usize>,
     entries: HashMap<PathBuf, T>,
-    cap: usize,
+    /// The bytes `entries` may hold, what they do hold, and how one is
+    /// counted.
+    budget: u64,
+    held: u64,
+    bytes: fn(&T) -> u64,
 }
 
 impl<T> DevelopCache<T> {
-    fn for_run(groups: &[Group], plans: &[Plan]) -> Self {
+    fn for_run(groups: &[Group], plans: &[Plan], budget: u64, bytes: fn(&T) -> u64) -> Self {
         let mut remaining: HashMap<PathBuf, usize> = HashMap::new();
         for (g, plan) in groups.iter().zip(plans) {
             if matches!(plan, Plan::Fit { .. } | Plan::Donor | Plan::Borrow { .. }) {
@@ -2235,7 +2240,9 @@ impl<T> DevelopCache<T> {
         Self {
             remaining,
             entries: HashMap::new(),
-            cap: DEVELOP_CACHE_CAP,
+            budget,
+            held: 0,
+            bytes,
         }
     }
 
@@ -2258,17 +2265,31 @@ impl<T> DevelopCache<T> {
             None => false,
         };
         let mut item = match self.entries.remove(path) {
-            Some(cached) => cached,
+            Some(cached) => {
+                self.held -= (self.bytes)(&cached);
+                cached
+            }
             None => make()?,
         };
         let result = use_item(&mut item);
-        if keep && self.entries.len() < self.cap {
+        let bytes = (self.bytes)(&item);
+        if keep
+            && self.entries.len() < DEVELOP_CACHE_CAP
+            && self.held.saturating_add(bytes) <= self.budget
+        {
+            self.held += bytes;
             self.entries.insert(path.to_path_buf(), item);
         }
         result
     }
 }
 
+/// Run the camera match over `groups`, writing into the look store at
+/// `store`: each group with enough frames developed, fitted and
+/// written, then each without enough given a borrowed table or a
+/// reason. `progress` hears every frame and every group's result;
+/// `cancel` is looked at between frames, and a canceled run writes
+/// nothing more.
 pub fn run(
     groups: &[Group],
     store: &Path,
@@ -2286,7 +2307,12 @@ pub fn run(
         choices.chosen,
         choices.scope,
     );
-    let mut cache: DevelopCache = DevelopCache::for_run(groups, &plans);
+    let mut cache: DevelopCache = DevelopCache::for_run(
+        groups,
+        &plans,
+        develop_cache_budget(greycard_ai::ram::physical()),
+        crate::worker::FrameDevelop::bytes,
+    );
     run_with(groups, store, choices, cancel, progress, &mut |frame| {
         cache.with_item(
             &frame.path,
@@ -5488,7 +5514,7 @@ mod tests {
         // Single group: cache tracks nothing and stays empty.
         let one = vec![mk_group("Astia", 20)];
         let mut cache1: DevelopCache<usize> =
-            DevelopCache::for_run(&one, std::slice::from_ref(&fit_plan));
+            DevelopCache::for_run(&one, std::slice::from_ref(&fit_plan), u64::MAX, |_| 1);
         assert!(cache1.remaining.is_empty());
         let mut built = 0;
         cache1
@@ -5507,7 +5533,7 @@ mod tests {
         // Two groups sharing the same 20 raws: built once, reused on 2nd use, evicted immediately.
         let two = vec![mk_group("Astia", 20), mk_group("Classic Neg", 20)];
         let mut cache2: DevelopCache<usize> =
-            DevelopCache::for_run(&two, &[fit_plan.clone(), fit_plan]);
+            DevelopCache::for_run(&two, &[fit_plan.clone(), fit_plan], u64::MAX, |_| 1);
         assert_eq!(cache2.remaining.len(), 20);
         let p = Path::new("/s/DSCH0000.RAF");
         let mut builds = 0;
@@ -5533,6 +5559,48 @@ mod tests {
             )
             .unwrap();
         assert_eq!((second, builds, cache2.entries.len()), (42, 1, 0));
+    }
+
+    /// The develops kept hold an eighth of the machine's memory at the
+    /// most, and no more than [`DEVELOP_CACHE_CAP`] of them; one used up
+    /// leaves its room to the next.
+    #[test]
+    fn develop_cache_keeps_to_a_share_of_the_memory() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(develop_cache_budget(Some(8 * GB)), GB);
+        assert_eq!(develop_cache_budget(None), 0);
+        assert_eq!(patches(0.1, 0.4).bytes(), {
+            let side = 2 * greycard_match::BLOCK as u64;
+            side * side * 70 * 12
+        });
+        let path = |i: usize| PathBuf::from(format!("/s/{i:03}.RAF"));
+        let cache = |budget: u64| DevelopCache::<u64> {
+            remaining: (0..100).map(|i| (path(i), 2)).collect(),
+            entries: HashMap::new(),
+            budget,
+            held: 0,
+            bytes: |&v| v,
+        };
+        let develop = 2048 * 1365 * 12;
+        let through = |cache: &mut DevelopCache<u64>, i: usize| {
+            cache
+                .with_item(&path(i), || Ok(develop), |_| Ok(()))
+                .unwrap()
+        };
+        for (ram, kept) in [(8 * GB, 32), (64 * GB, DEVELOP_CACHE_CAP)] {
+            let mut cache = cache(develop_cache_budget(Some(ram)));
+            for i in 0..100 {
+                through(&mut cache, i);
+            }
+            assert_eq!(cache.entries.len(), kept);
+            assert_eq!(cache.held, kept as u64 * develop);
+            // The first again, which is its last use, frees its room.
+            through(&mut cache, 0);
+            assert_eq!(cache.held, (kept as u64 - 1) * develop);
+        }
+        let mut none = cache(develop_cache_budget(None));
+        through(&mut none, 0);
+        assert!(none.entries.is_empty());
     }
 
     #[test]

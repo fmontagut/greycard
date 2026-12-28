@@ -1494,6 +1494,11 @@ impl FrameDevelop {
         self.lift
     }
 
+    /// The bytes the developed picture holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        std::mem::size_of_val(self.image.data.as_slice()) as u64
+    }
+
     /// Reduce the developed picture once in linear light to `long_edge`,
     /// using the same filter [`Self::finish`] uses for `settings.long_edge`.
     /// Callers that finish one develop at several exposures at that edge
