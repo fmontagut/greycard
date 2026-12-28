@@ -2127,29 +2127,17 @@ pub(super) fn jpeg_orientation_path(path: &Path) -> crate::raw::Orientation {
     read().unwrap_or(crate::raw::Orientation::Normal)
 }
 
-/// Known third-party raw editors / image processors whose exported
-/// JPEGs are never camera/maker desktop renders.
-const THIRD_PARTY_SOFTWARE: [&str; 15] = [
-    "lightroom",
-    "photoshop",
-    "adobe",
-    "capture one",
-    "darktable",
-    "greycard",
-    "rawtherapee",
-    "gimp",
-    "affinity",
-    "dxo",
-    "luminar",
-    "on1",
-    "snapseed",
-    "imagemagick",
-    "exiftool",
-];
-
-fn is_third_party_software(software: &str) -> bool {
-    let lower = software.to_ascii_lowercase();
-    THIRD_PARTY_SOFTWARE.iter().any(|s| lower.contains(s))
+/// Whether `software` is what a Fujifilm body signs its JPEGs with:
+/// "Digital Camera", the model as EXIF names it, and the firmware's
+/// version ("Digital Camera X-T4 Ver2.12"). The same on the X-T2, X-T3,
+/// X-T4, X-T5, X-E4, X100VI, and GFX100S II, and X RAW Studio, which has
+/// the camera make the JPEG, leaves the camera's. An editor writes its
+/// own name there, so no list of editors is needed.
+fn is_camera_software(software: &str, model: &str) -> bool {
+    software
+        .strip_prefix("Digital Camera ")
+        .and_then(|s| s.strip_prefix(model))
+        .is_some_and(|s| s.starts_with(" Ver"))
 }
 
 fn ifd_ascii(ifd: &IFD, tag: u16) -> Option<String> {
@@ -2338,7 +2326,8 @@ fn fujifilm_external_jpeg_from_ref_and_meta(
     };
     let ext_root = IFD::new_root(&mut Cursor::new(ext_tiff), 0).map_err(note_error)?;
 
-    // Provenance: Fujifilm make, matching model, not a third-party editor.
+    // Provenance: Fujifilm make, matching model, and the camera's own
+    // signature, which an editor replaces.
     let ext_make = ifd_ascii(&ext_root, TAG_MAKE).unwrap_or_default();
     if Maker::from_make(&ext_make) != Maker::Fujifilm {
         return Ok(None);
@@ -2350,7 +2339,8 @@ fn fujifilm_external_jpeg_from_ref_and_meta(
     {
         return Ok(None);
     }
-    if ifd_ascii(&ext_root, TAG_SOFTWARE).is_some_and(|s| is_third_party_software(&s)) {
+    if !ifd_ascii(&ext_root, TAG_SOFTWARE).is_some_and(|s| is_camera_software(&s, &ext_exif_model))
+    {
         return Ok(None);
     }
 
@@ -8999,6 +8989,59 @@ pub(crate) mod tests {
         }
     }
 
+    /// Only a JPEG the camera signed is taken: not one an editor saved,
+    /// whatever its name, one with no Software, or one signed as another
+    /// body.
+    #[test]
+    fn an_external_jpeg_is_signed_by_its_camera() {
+        for (model, version) in [
+            ("X-T2", "Ver1.10"),
+            ("X-T4", "Ver2.12"),
+            ("X100VI", "Ver1.21"),
+            ("GFX100S II", "Ver1.20"),
+        ] {
+            let software = format!("Digital Camera {model} {version}");
+            assert!(is_camera_software(&software, model), "{software}");
+        }
+        let jpeg = |software: Option<&str>| {
+            scan_meta(&ext_test_jpeg(
+                "FUJIFILM",
+                "X-H2",
+                software,
+                1,
+                Some("2026:03:01 12:00:00"),
+                Some(1),
+                fuji_note(&[
+                    short(FUJI_FILM_MODE, 0x130),
+                    short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                    short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                    short(FUJI_WHITE_BALANCE, 0),
+                ]),
+                None,
+                (7728, 5152),
+            ))
+        };
+        let signed = jpeg(Some("Digital Camera X-H2 Ver5.30"));
+        let taken = |software| {
+            fujifilm_external_jpeg_from_meta("X-H2", &signed, &jpeg(software))
+                .unwrap()
+                .is_some()
+        };
+        assert!(taken(Some("Digital Camera X-H2 Ver5.33")));
+        for software in [
+            None,
+            Some("Windows Photo Editor 10.0.10011.16384"),
+            Some("digiKam-8.4.0"),
+            Some("Pixelmator Pro 3.6"),
+            Some("SILKYPIX Developer Studio"),
+            Some("Adobe Photoshop Lightroom Classic 14.0"),
+            Some("Digital Camera X-H2S Ver5.30"),
+            Some("Digital Camera"),
+        ] {
+            assert!(!taken(software), "{software:?}");
+        }
+    }
+
     /// A RAF of an X-H2, `jpeg` embedded and its own size given in its
     /// metadata as height, then width.
     fn ext_test_raf(jpeg: &[u8], (w, h): (u16, u16)) -> Vec<u8> {
@@ -9085,7 +9128,7 @@ pub(crate) mod tests {
             scan_meta(&ext_test_jpeg(
                 "FUJIFILM",
                 model,
-                None,
+                Some(&format!("Digital Camera {model} Ver1.00")),
                 1,
                 Some("2026:03:01 12:00:00"),
                 Some(1),

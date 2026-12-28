@@ -49,18 +49,18 @@ profile, and SOF0–SOF15 dimensions, without decoding pixel data) and
 requires:
 
 1. **Provenance:** Fujifilm `Make`, matching `Model`, matching
-   `DateTimeOriginal`, and a `Software` tag that does not match known
-   third-party editors (Lightroom, Photoshop, Adobe, Capture One,
-   darktable, greycard, RawTherapee, GIMP, Affinity, DxO, Luminar,
-   ON1, Snapseed, ImageMagick, ExifTool). X RAW Studio writes the
-   camera's own firmware string (e.g., `Digital Camera X-H2 Ver5.30`).
+   `DateTimeOriginal`, and a `Software` tag that is the camera's own
+   (`Digital Camera X-H2 Ver5.30`: the model, then the firmware). X RAW
+   Studio leaves it, and an editor writes its own name there, so a
+   JPEG with another `Software`, or none, is refused.
 2. **Color space:** EXIF `ColorSpace` must be sRGB (`1`) or absent,
    and no APP2 `ICC_PROFILE` segment may carry an Adobe RGB, Display
    P3, ProPhoto, or ROMM profile (checking with NUL bytes stripped so
    both ICC v2 ASCII and ICC v4 UTF-16BE `mluc` descriptions match).
-3. **Geometry:** Oriented aspect ratio (applying EXIF `Orientation`
-   5–8 swaps) must match the embedded JPEG within 1%, rejecting
-   cropped exports before development.
+3. **Size and geometry:** At least a quarter of the embedded JPEG's
+   pixels, and no more than the raw's own. Oriented aspect ratio
+   (applying EXIF `Orientation` 5–8 swaps) must match the embedded JPEG
+   within 1%, rejecting cropped exports before development.
 4. **Base white balance:** Fujifilm MakerNote `WhiteBalance` (`0x1002`)
    and `ColorTemperature` (`0x1005`) must match the embedded JPEG so
    the raw's as-shot white-balance gains still match the external
