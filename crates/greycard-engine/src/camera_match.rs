@@ -5444,6 +5444,69 @@ mod tests {
         }
     }
 
+    /// A frame with a JPEG beside its raw is measured against that JPEG,
+    /// turned by its own orientation, at that JPEG's lift: here of a raw
+    /// with a stop of lift and no embedded JPEG to fall back on.
+    #[test]
+    fn a_frame_is_measured_against_the_jpeg_beside_it() {
+        let curve = DisplayCurve::ALL[0];
+        let dir = crate::testing::scratch_dir("match-beside");
+        let mut developed = patches(0.01, 0.45).with_lift(Some(1.0));
+        let shown = picture_of(&developed.finish(&fit_edit(curve), &settings()).unwrap());
+        // As a camera held upright writes it: a quarter turn back, and
+        // the tag that turns it again (Orientation 6).
+        let samples = shown
+            .data
+            .iter()
+            .flatten()
+            .map(|v| (v * 255.0).round() as u8);
+        let upright =
+            image::RgbImage::from_raw(shown.width as u32, shown.height as u32, samples.collect())
+                .unwrap();
+        let mut coded = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut coded, 98)
+            .encode_image(&image::imageops::rotate270(&upright))
+            .unwrap();
+        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let mut file = coded[..2].to_vec();
+        file.extend([0xff, 0xe1]);
+        file.extend((exif.len() as u16 + 2).to_be_bytes());
+        file.extend(exif);
+        file.extend(&coded[2..]);
+        let beside = dir.join("a_CN.jpg");
+        std::fs::write(&beside, file).unwrap();
+
+        let mut frame = Frame {
+            path: dir.join("a.RAF"),
+            taken: None,
+            lens: None,
+            fixed: true,
+            jpeg: Some(beside),
+            lift: None,
+        };
+        let jpeg = camera_jpeg_for(&frame).unwrap();
+        assert_eq!((jpeg.width, jpeg.height), (shown.width, shown.height));
+        let mut at = |lift| {
+            let laid = lay_with_lift(&mut developed, &jpeg, curve, lift).unwrap();
+            matched_with_lift(&mut developed, &laid, curve, lift).unwrap()
+        };
+        let (own, raws) = (at(None), at(Some(1.0)));
+        assert!(
+            own.exposure.offset.abs() < 0.02,
+            "{:+.3}",
+            own.exposure.offset
+        );
+        assert_ne!(own.pairs, raws.pairs);
+        let measured = |frame: &Frame, developed: &mut _| {
+            measure_developed(frame, developed, curve).unwrap().pairs
+        };
+        assert_eq!(measured(&frame, &mut developed), own.pairs);
+        frame.lift = Some(1.0);
+        assert_eq!(measured(&frame, &mut developed), raws.pairs);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn paired_jpeg_matches_expected_stems_and_rejects_others() {
         let raw = Path::new("/shoot/DSCH2175.RAF");
