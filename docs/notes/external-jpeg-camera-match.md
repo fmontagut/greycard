@@ -115,11 +115,13 @@ JPEG's own DR baseline and highlight shoulder.
 - **External JPEG decode:** Full-resolution 40–100 MP external JPEGs
   are downscaled in `u8` (`FilterType::Triangle`) to `LONG_EDGE`
   (`2048`) inside `jpeg_preview_path()` before converting to `f32` and
-  orienting, keeping peak memory around ~35 MB per frame instead of
-  1–3 GB and avoiding aliasing in `warp_to`.
+  orienting, avoiding aliasing in `warp_to`. The peak, by the sizes in
+  the code, is 0.3 GB at 40 MP and 0.6 GB at 100 MP: the decoded JPEG,
+  and the resize's four-float picture beside it.
 - **Multi-recipe fitting:** Inside `run()`, shrunk (`LONG_EDGE`, ~33
   MB) `FrameDevelop` instances for `.RAF`s sampled by more than one
-  active group are cached (capped at 48 entries) and evicted as soon
+  active group are cached (an eighth of the machine's memory at the
+  most, and no more than 48) and evicted as soon
   as their last active group finishes with them, avoiding redundant
   raw demosaics when fitting multiple recipes from one folder of raws.
 
