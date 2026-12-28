@@ -17,8 +17,9 @@ new UI control or library database schema change:
 - **This folder scope** checks whether the folder holds any non-hidden
   `.jpg` or `.jpeg` file paired with a `.raf` file. If none exist, the
   existing `from_index()` fast path is used unchanged. If any paired
-  JPEG is present, `from_index()` returns `None` and the folder is read
-  directly via `survey_files()`.
+  JPEG is present, the raws still come from the index where it has read
+  them all, and only the raws with a JPEG beside them, and those JPEGs,
+  are opened (`survey_indexed()`).
 - **Fujifilm `.jpg`/`.jpeg` first.** Other makers (Canon DPP, Nikon NX
   Studio) and HEIF/HIF exports are deferred until real exports are
   checked for metadata and color-space handling.

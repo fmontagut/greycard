@@ -425,7 +425,7 @@ fn survey(
     let folder = at.folder.as_ref().ok_or_else(|| tr!("no folder is open"))?;
     if let Some((path, roots)) = &at.library
         && roots.iter().any(|r| folder.starts_with(r))
-        && let Some(found) = from_index(path, folder)
+        && let Some(found) = from_index(path, folder, progress, stop)
     {
         return Ok(found);
     }
@@ -442,30 +442,38 @@ fn survey(
 /// subfolders'; none when a raw in the folder has no row yet, when the
 /// index has not read the tags of every raw under it, or when it will
 /// not open. The raws with no fixed style are the folder's raws the
-/// groups do not hold.
-fn from_index(path: &Path, folder: &Path) -> Option<Survey> {
+/// groups do not hold. The JPEGs beside its raws, which the index does
+/// not keep a style of, are read from the files: `progress` and `stop`
+/// are of that.
+fn from_index(
+    path: &Path,
+    folder: &Path,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> Option<Survey> {
     let lib = greycard_library::Library::open_read_only(path).ok()?;
     let canonical = dunce::canonicalize(folder).ok()?;
-    let entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&canonical)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_file() && !greycard_core::decode::is_hidden(p))
         .collect();
+    entries.sort();
     let raws: Vec<PathBuf> = entries
         .iter()
         .filter(|p| greycard_core::decode::is_raw_path(p))
         .cloned()
         .collect();
-    // If any sibling JPEG pairs with a Fujifilm raw in this folder,
-    // read the folder directly via `survey_files` so external JPEGs
-    // beside the raws are discovered without indexing JPEGs in SQLite.
-    if fit::has_paired_jpeg(&entries) {
-        return None;
-    }
     if !indexed_whole(&lib.ids_of(&raws).ok()?) {
         return None;
     }
     let roots = [canonical.clone()];
+    if fit::has_paired_jpeg(&entries) {
+        if lib.styles_unread(Some(&roots)).ok()? > 0 {
+            return None;
+        }
+        return fit::survey_indexed(&lib, &canonical, &entries, progress, stop).ok();
+    }
     let mut survey = fit::survey_library(&lib, Some(&roots)).ok()?;
     if survey.unread > 0 {
         return None;
@@ -1955,6 +1963,10 @@ mod tests {
         assert!(!line.contains("narrow"), "{line}");
     }
 
+    fn indexed(db: &Path, folder: &Path) -> Option<Survey> {
+        from_index(db, folder, &|_, _| {}, &AtomicBool::new(false))
+    }
+
     /// A folder the index holds whole is surveyed from it; a raw
     /// dropped in since the last pass sends the survey to the files.
     /// The raws here are not raws at all, which the index keeps as
@@ -1977,20 +1989,19 @@ mod tests {
         let db = dir.join("library.sqlite");
         let mut lib = greycard_library::Library::open(&db).unwrap();
         lib.index_folder(&shoot, &mut |_| {}).unwrap();
-        let found = from_index(&db, &shoot).expect("the folder is indexed whole");
+        let found = indexed(&db, &shoot).expect("the folder is indexed whole");
         assert!(found.groups.is_empty());
         assert_eq!(found.no_style, 1);
         std::fs::write(shoot.join("b.CR3"), b"not a raw either").unwrap();
-        assert_eq!(from_index(&db, &shoot), None);
+        assert_eq!(indexed(&db, &shoot), None);
         drop(lib);
         crate::testing::remove_dir_retry(&dir);
     }
 
-    /// A folder with a Fujifilm `.RAF` and a paired sibling `.jpg`
-    /// bypasses the index so [`fit::survey_files`] discovers external
-    /// JPEGs beside the raws; an unpaired JPEG does not bypass it.
+    /// A JPEG beside a RAF leaves the folder to the index, which holds
+    /// its raws; a RAF it has not seen does not.
     #[test]
-    fn a_folder_with_a_paired_fujifilm_jpeg_bypasses_the_index() {
+    fn a_folder_with_a_jpeg_beside_its_raw_keeps_the_index() {
         let dir = std::env::temp_dir().join(format!(
             "greycard-match-ext-index-{}-{}",
             std::process::id(),
@@ -2006,9 +2017,11 @@ mod tests {
         let db = dir.join("library.sqlite");
         let mut lib = greycard_library::Library::open(&db).unwrap();
         lib.index_folder(&shoot, &mut |_| {}).unwrap();
-        assert!(from_index(&db, &shoot).is_some());
         std::fs::write(shoot.join("DSCH0001(1).jpg"), b"paired").unwrap();
-        assert_eq!(from_index(&db, &shoot), None);
+        let found = indexed(&db, &shoot).expect("the folder is indexed whole");
+        assert_eq!((found.groups.len(), found.no_style), (0, 1));
+        std::fs::write(shoot.join("DSCH0002.RAF"), b"not a raw either").unwrap();
+        assert_eq!(indexed(&db, &shoot), None);
         drop(lib);
         crate::testing::remove_dir_retry(&dir);
     }
@@ -2036,7 +2049,7 @@ mod tests {
         let db = dir.join("library.sqlite");
         let mut lib = greycard_library::Library::open(&db).unwrap();
         lib.index_folder(&shoot, &mut |_| {}).unwrap();
-        let indexed = from_index(&db, &shoot).expect("the folder is indexed whole");
+        let indexed = indexed(&db, &shoot).expect("the folder is indexed whole");
         let read = fit::survey_files(&[frame, merged], &|_, _| {}, &AtomicBool::new(false));
         assert_eq!((indexed.groups.len(), indexed.no_style), (0, 2));
         assert_eq!((read.groups.len(), read.no_style), (0, 2));

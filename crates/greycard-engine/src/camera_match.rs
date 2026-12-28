@@ -527,9 +527,9 @@ fn read_external_jpegs_for_raw(raw_path: &Path, jpegs: &[&PathBuf]) -> Vec<Optio
 /// The groups of `files`, read from the files themselves: the maker's
 /// tags and the EXIF of each raw, plus any valid maker-rendered
 /// external JPEGs sitting beside Fujifilm raws in the same folder. For
-/// a folder the index does not cover (or a folder that holds sibling
-/// JPEGs beside its raws). `progress` hears the raws read and of how
-/// many, from the survey's threads. Once `stop` is set no raw is begun,
+/// a folder the index does not cover. `progress` hears the raws read
+/// and of how many, then those with JPEGs beside them counted on from
+/// there, from the survey's threads. Once `stop` is set no raw is begun,
 /// and what was read is what comes back: a survey the sheet has moved
 /// on from does not go on reading a share beside the one that replaced
 /// it.
@@ -545,6 +545,51 @@ pub fn survey_files(
         progress,
         stop,
     )
+}
+
+/// [`survey_files`] for the files of a `folder` whose raws the index
+/// has all read: each raw's style and body are the index's, so the only
+/// files opened are the raws with a JPEG beside them, and those JPEGs.
+pub fn survey_indexed(
+    lib: &greycard_library::Library,
+    folder: &Path,
+    files: &[PathBuf],
+    progress: &(dyn Fn(usize, usize) + Sync),
+    stop: &AtomicBool,
+) -> greycard_library::Result<Survey> {
+    let roots = [folder.to_path_buf()];
+    let mut known = HashMap::new();
+    for g in lib.style_groups(Some(&roots))? {
+        for f in lib.style_frames(&g, Some(&roots))? {
+            known.insert(f.path.clone(), indexed_raw(&g, f));
+        }
+    }
+    Ok(survey_with_external_batch(
+        files,
+        &|p: &Path| known.get(p).cloned().unwrap_or(Surveyed::NoStyle),
+        &read_external_jpegs_for_raw,
+        progress,
+        stop,
+    ))
+}
+
+/// What [`read_raw`] would give of the index's frame `f`, of group `g`.
+fn indexed_raw(g: &greycard_library::StyleGroup, f: greycard_library::StyleFrame) -> Surveyed {
+    Surveyed::Styled {
+        maker: g.maker.clone(),
+        key: g.style.clone(),
+        exif: Box::new(greycard_library::Exif {
+            camera: g.camera.clone(),
+            make: g.make.clone(),
+            model: g.model.clone(),
+            taken: f.taken,
+            lens: f.lens,
+            ..Default::default()
+        }),
+        fixed: f.fixed,
+        recipe: f.recipe,
+        lifted: f.lifted,
+    }
 }
 
 /// [`survey_files`] with the read of a raw given (no external JPEGs).
@@ -707,6 +752,10 @@ fn survey_with_external_batch(
                                     return out;
                                 };
                                 out.push((idx, *raw_i, read_ext_batch(raws[*raw_i], jpgs)));
+                                progress(
+                                    done.fetch_add(1, Ordering::Relaxed) + 1,
+                                    raws.len() + grouped.len(),
+                                );
                             }
                         })
                     })
@@ -5707,6 +5756,76 @@ mod tests {
         let mut none = cache(develop_cache_budget(None));
         through(&mut none, 0);
         assert!(none.entries.is_empty());
+    }
+
+    /// The raws with a JPEG beside them are counted on from the raws
+    /// read, so the count goes on while those JPEGs are.
+    #[test]
+    fn the_survey_counts_the_jpegs_beside_the_raws() {
+        let files = ["a.RAF", "a_CN.jpg", "a_VV.jpg", "b.RAF", "c.RAF", "c.jpg"]
+            .map(|n| PathBuf::from("/s").join(n));
+        let read = |_: &Path| Surveyed::Styled {
+            maker: "Fujifilm".into(),
+            key: "Fujifilm Astia".into(),
+            exif: Default::default(),
+            fixed: true,
+            recipe: None,
+            lifted: false,
+        };
+        let heard = std::sync::Mutex::new(Vec::new());
+        survey_with_external(
+            &files,
+            &read,
+            &|_, _| None,
+            &|done, of| heard.lock().unwrap().push((done, of)),
+            &AtomicBool::new(false),
+        );
+        let mut heard = heard.into_inner().unwrap();
+        heard.sort();
+        assert_eq!(heard, [(1, 3), (2, 3), (3, 3), (4, 5), (5, 5)]);
+    }
+
+    /// A raw taken from the index says what reading it would: the body,
+    /// the style, the recipe, and the lift, by which it is grouped with
+    /// the JPEGs beside it.
+    #[test]
+    fn an_indexed_raw_is_surveyed_as_its_file_is() {
+        let group = greycard_library::StyleGroup {
+            camera: "Fujifilm X-H2".into(),
+            make: "FUJIFILM".into(),
+            model: "X-H2".into(),
+            maker: "Fujifilm".into(),
+            style: "Fujifilm Astia".into(),
+            fixed: 0,
+            unfixed: 1,
+        };
+        let frame = greycard_library::StyleFrame {
+            path: "/s/a.RAF".into(),
+            taken: Some("2026-03-01 12:00:00".into()),
+            lens: Some("XF33mmF1.4 R LM WR".into()),
+            fixed: false,
+            peripheral: None,
+            recipe: Some("Chrome Weak".into()),
+            lifted: true,
+        };
+        assert_eq!(
+            indexed_raw(&group, frame),
+            Surveyed::Styled {
+                maker: "Fujifilm".into(),
+                key: "Fujifilm Astia".into(),
+                exif: Box::new(greycard_library::Exif {
+                    camera: "Fujifilm X-H2".into(),
+                    make: "FUJIFILM".into(),
+                    model: "X-H2".into(),
+                    taken: Some("2026-03-01 12:00:00".into()),
+                    lens: Some("XF33mmF1.4 R LM WR".into()),
+                    ..Default::default()
+                }),
+                fixed: false,
+                recipe: Some("Chrome Weak".into()),
+                lifted: true,
+            }
+        );
     }
 
     #[test]
