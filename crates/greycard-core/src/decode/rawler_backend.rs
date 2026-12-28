@@ -3185,7 +3185,7 @@ fn as_shot(wb: [f32; 4]) -> Option<[f64; 3]> {
 // its own.
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -4422,7 +4422,7 @@ mod tests {
     thread_local! {
         /// Set, every call [`guarded`] makes panics, as rawler did on
         /// a damaged file before it learned to refuse it.
-        pub(super) static RAWLER_PANICS: std::cell::Cell<bool> =
+        pub(in crate::decode) static RAWLER_PANICS: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
     }
 

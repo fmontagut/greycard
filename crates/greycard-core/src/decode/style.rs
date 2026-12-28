@@ -80,6 +80,7 @@ use ::rawler::formats::bmff::{BmffError, FileBox};
 use ::rawler::formats::tiff::reader::TiffReader;
 use ::rawler::formats::tiff::{IFD, Value};
 
+use super::focus::{RAF_HEAD, raf_cropped_size};
 use super::rawler_backend::{RAF_MAGIC, be_u32_at, guarded, half_copy_at};
 use crate::error::{Error, Result};
 use crate::raw::{CameraFrame, Rect};
@@ -2159,6 +2160,16 @@ fn ifd_ascii(ifd: &IFD, tag: u16) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// The smallest external JPEG taken, as a share of the embedded JPEG's
+/// pixels: a quarter, half its size each way. The camera's smallest
+/// size is half of them (an X-T4's S, 3120 by 2080, against 4416 by
+/// 2944) or more.
+const EXTERNAL_LEAST: u64 = 4;
+
+fn pixels((w, h): (u32, u32)) -> u64 {
+    u64::from(w) * u64::from(h)
+}
+
 fn oriented_dims(dims: (u32, u32), orientation: u16) -> (u32, u32) {
     if (5..=8).contains(&orientation) {
         (dims.1, dims.0)
@@ -2184,6 +2195,9 @@ pub struct FujifilmRawRef {
     exif_model: String,
     date_time_original: String,
     oriented_dims: Option<(u32, u32)>,
+    /// The raw's own pixels, cropped as the camera crops them; `None`
+    /// where the RAF does not say.
+    raw_pixels: Option<u64>,
     white_balance: Option<i64>,
     color_temperature: Option<i64>,
     raw_shift: (i32, i32),
@@ -2200,6 +2214,7 @@ fn note_bytes(exif: &IFD) -> Option<&[u8]> {
 fn fujifilm_raw_ref_from_meta(
     raw_model: &str,
     raw_meta: &JpegMeta,
+    raw_pixels: Option<u64>,
 ) -> Result<Option<FujifilmRawRef>> {
     let Some(raw_tiff) = &raw_meta.exif else {
         return Ok(None);
@@ -2234,6 +2249,7 @@ fn fujifilm_raw_ref_from_meta(
         exif_model,
         date_time_original,
         oriented_dims,
+        raw_pixels,
         white_balance: tag_int(FUJI_WHITE_BALANCE),
         color_temperature: tag_int(FUJI_COLOR_TEMPERATURE),
         raw_shift,
@@ -2251,7 +2267,7 @@ pub fn read_fujifilm_raw_ref(raw_path: &Path) -> Result<Option<FujifilmRawRef>> 
         || half_copy_at(raw_path),
         || {
             let mut rf = BufReader::new(File::open(raw_path)?);
-            let mut header = [0u8; 92];
+            let mut header = [0u8; RAF_HEAD];
             if rf.read_exact(&mut header).is_err() || !header.starts_with(RAF_MAGIC) {
                 return Ok(None);
             }
@@ -2260,7 +2276,8 @@ pub fn read_fujifilm_raw_ref(raw_path: &Path) -> Result<Option<FujifilmRawRef>> 
             let offset = be_u32_at(&header, 84);
             let len = be_u32_at(&header, 88);
             let raw_meta = jpeg_scan_meta(&mut rf, offset, len)?;
-            fujifilm_raw_ref_from_meta(raw_model, &raw_meta)
+            let raw_pixels = raf_cropped_size(&mut rf, &header)?.map(|(w, h)| (w * h) as u64);
+            fujifilm_raw_ref_from_meta(raw_model, &raw_meta, raw_pixels)
         },
     )
 }
@@ -2302,7 +2319,8 @@ fn fujifilm_external_jpeg_from_meta(
     raw_meta: &JpegMeta,
     ext_meta: &JpegMeta,
 ) -> Result<Option<ExternalJpegStyle>> {
-    let Some(raw_ref) = fujifilm_raw_ref_from_meta(raw_model, raw_meta)? else {
+    let raw_pixels = raw_meta.dims.map(pixels);
+    let Some(raw_ref) = fujifilm_raw_ref_from_meta(raw_model, raw_meta, raw_pixels)? else {
         return Ok(None);
     };
     fujifilm_external_jpeg_from_ref_and_meta(&raw_ref, ext_meta)
@@ -2357,19 +2375,29 @@ fn fujifilm_external_jpeg_from_ref_and_meta(
         return Ok(None);
     }
 
+    let (Some((rw, rh)), Some(ed)) = (raw_ref.oriented_dims, ext_meta.dims) else {
+        return Ok(None);
+    };
+
+    // Size: no more pixels than the raw has, and no fewer than a share
+    // of the embedded JPEG's, which the match is made for.
+    if raw_ref.raw_pixels.is_some_and(|most| pixels(ed) > most)
+        || pixels(ed) < pixels((rw, rh)) / EXTERNAL_LEAST
+    {
+        return Ok(None);
+    }
+
     // Geometry: oriented aspect ratio must match the embedded JPEG within 1%.
-    if let (Some((rw, rh)), Some(ed)) = (raw_ref.oriented_dims, ext_meta.dims) {
-        let eo = ext_root
-            .get_entry(TAG_ORIENTATION)
-            .and_then(|e| int_first(&e.value))
-            .and_then(|v| u16::try_from(v).ok())
-            .unwrap_or(1);
-        let (ew, eh) = oriented_dims(ed, eo);
-        let r_ratio = rw as f64 / rh as f64;
-        let e_ratio = ew as f64 / eh as f64;
-        if (e_ratio / r_ratio - 1.0).abs() > 0.01 {
-            return Ok(None);
-        }
+    let eo = ext_root
+        .get_entry(TAG_ORIENTATION)
+        .and_then(|e| int_first(&e.value))
+        .and_then(|v| u16::try_from(v).ok())
+        .unwrap_or(1);
+    let (ew, eh) = oriented_dims(ed, eo);
+    let r_ratio = rw as f64 / rh as f64;
+    let e_ratio = ew as f64 / eh as f64;
+    if (e_ratio / r_ratio - 1.0).abs() > 0.01 {
+        return Ok(None);
     }
 
     let Some(ext_note) = note_bytes(ext_exif) else {
@@ -8969,6 +8997,73 @@ pub(crate) mod tests {
                 "{why} should be rejected"
             );
         }
+    }
+
+    /// A RAF of an X-H2, `jpeg` embedded and its own size given in its
+    /// metadata as height, then width.
+    fn ext_test_raf(jpeg: &[u8], (w, h): (u16, u16)) -> Vec<u8> {
+        let mut raf = vec![0u8; RAF_HEAD];
+        raf[..RAF_MAGIC.len()].copy_from_slice(RAF_MAGIC);
+        raf[RAF_MODEL.start..RAF_MODEL.start + 4].copy_from_slice(b"X-H2");
+        let mut section = 1u32.to_be_bytes().to_vec();
+        section.extend([0x01, 0x11, 0x00, 0x04]);
+        section.extend(h.to_be_bytes());
+        section.extend(w.to_be_bytes());
+        let words = [
+            RAF_HEAD as u32,
+            jpeg.len() as u32,
+            (RAF_HEAD + jpeg.len()) as u32,
+            section.len() as u32,
+        ];
+        for (at, word) in (84..).step_by(4).zip(words) {
+            raf[at..at + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        raf.extend(jpeg);
+        raf.extend(section);
+        raf
+    }
+
+    /// A JPEG beside a raw is taken from half the embedded one's size
+    /// each way up to the raw's own, read from the RAF, and no smaller
+    /// or larger.
+    #[test]
+    fn an_external_jpeg_is_no_larger_than_the_raw_nor_far_smaller_than_its_own() {
+        let jpeg = |film: u16, dims| {
+            ext_test_jpeg(
+                "FUJIFILM",
+                "X-H2",
+                Some("Digital Camera X-H2 Ver5.30"),
+                1,
+                Some("2026:03:01 12:00:00"),
+                Some(1),
+                fuji_note(&[
+                    short(FUJI_FILM_MODE, film),
+                    short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                    short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+                    short(FUJI_WHITE_BALANCE, 0),
+                ]),
+                None,
+                dims,
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("greycard-ext-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (raw, beside) = (dir.join("a.RAF"), dir.join("a.jpg"));
+        std::fs::write(&raw, ext_test_raf(&jpeg(0x130, (4416, 2944)), (7728, 5152))).unwrap();
+        for (dims, taken) in [
+            ((7728, 5152), true),
+            ((3888, 2592), true),
+            ((2208, 1472), true),
+            ((2100, 1400), false),
+            ((300, 200), false),
+            ((7734, 5156), false),
+            ((60000, 40000), false),
+        ] {
+            std::fs::write(&beside, jpeg(0x800, dims)).unwrap();
+            let got = read_fujifilm_external_jpeg(&raw, &beside).unwrap();
+            assert_eq!(got.is_some(), taken, "{dims:?}");
+        }
+        crate::testing::remove_dir_retry(&dir);
     }
 
     #[test]

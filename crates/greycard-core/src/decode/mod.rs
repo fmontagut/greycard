@@ -76,22 +76,45 @@ pub fn preview_path(path: impl AsRef<Path>) -> Result<Option<(image::RgbImage, O
 /// for matching against an external camera JPEG beside a raw. When
 /// `long_edge` is set and the JPEG exceeds it, downscales in `u8` before
 /// returning so full-resolution 40–100 MP exports avoid huge `f32`
-/// buffers downstream.
+/// buffers downstream. Refused, as every picture's decode is
+/// ([`crate::picture::picture_decoder`]), where it would hold more than
+/// one may take of the machine's memory; a panic in the decoder is this
+/// file's error.
 pub fn jpeg_preview_path(
     path: impl AsRef<Path>,
     long_edge: Option<u32>,
 ) -> Result<(image::RgbImage, Orientation)> {
     let path = path.as_ref();
+    rawler_backend::guarded(
+        || rawler_backend::half_copy_at(path),
+        || jpeg_preview(path, long_edge),
+    )
+}
+
+fn jpeg_preview(path: &Path, long_edge: Option<u32>) -> Result<(image::RgbImage, Orientation)> {
+    use image::ImageDecoder;
     let orientation = style::jpeg_orientation_path(path);
-    let mut img = image::open(path)
-        .map_err(|e| crate::error::Error::Decode(format!("{}: {e}", path.display())))?;
-    if let Some(max) = long_edge {
-        let (w, h) = (img.width(), img.height());
-        if w.max(h) > max {
-            img = img.resize(max, max, image::imageops::FilterType::Triangle);
+    let decoder = crate::picture::picture_decoder(image::ImageReader::with_format(
+        std::io::BufReader::new(std::fs::File::open(path)?),
+        image::ImageFormat::Jpeg,
+    ))?;
+    let (w, h) = decoder.dimensions();
+    let shrunk = long_edge.filter(|&max| w.max(h) > max);
+    match shrunk {
+        // The resize's first pass keeps the full width at the new
+        // height, in four floats a pixel.
+        Some(max) => {
+            let rows = (u64::from(h) * u64::from(max)).div_ceil(u64::from(w.max(h)));
+            decoder.beside(u64::from(w) * rows * 16)?;
         }
+        None => decoder.beside_rgb8()?,
     }
-    Ok((img.to_rgb8(), orientation))
+    let mut img = image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| crate::error::Error::Decode(e.to_string()))?;
+    if let Some(max) = shrunk {
+        img = img.resize(max, max, image::imageops::FilterType::Triangle);
+    }
+    Ok((img.into_rgb8(), orientation))
 }
 
 /// [`preview_path`] for a picture made `long_edge` or smaller: a file
@@ -1119,6 +1142,42 @@ pub fn orientation_path(path: impl AsRef<Path>) -> Result<Orientation> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// A JPEG beside a raw is read as every picture is: one too short a
+    /// file for the size its frame claims is refused before its pixels
+    /// are set aside, and a panic in the decoder is that file's error.
+    #[test]
+    fn a_jpeg_beside_a_raw_is_judged_and_guarded() {
+        let dir = std::env::temp_dir().join(format!("greycard-ext-jpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.jpg");
+        image::RgbImage::from_pixel(400, 200, image::Rgb([90, 120, 150]))
+            .save(&path)
+            .unwrap();
+        let (rgb, _) = super::jpeg_preview_path(&path, Some(100)).unwrap();
+        assert_eq!(rgb.dimensions(), (100, 50));
+        let (rgb, _) = super::jpeg_preview_path(&path, None).unwrap();
+        assert_eq!(rgb.dimensions(), (400, 200));
+
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        super::rawler_backend::tests::RAWLER_PANICS.set(true);
+        let panicked = super::jpeg_preview_path(&path, Some(100));
+        super::rawler_backend::tests::RAWLER_PANICS.set(false);
+        std::panic::set_hook(hook);
+        let why = panicked.expect_err("a panic is an error").to_string();
+        assert!(why.contains("gave up"), "{why}");
+
+        let mut bytes = std::fs::read(&path).unwrap();
+        let sof = bytes.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        bytes[sof + 5..sof + 9].copy_from_slice(&[0x1f, 0x40, 0x1f, 0x40]);
+        std::fs::write(&path, &bytes).unwrap();
+        let why = super::jpeg_preview_path(&path, Some(100))
+            .expect_err("8000 by 8000 pixels in a file of a few KB")
+            .to_string();
+        assert!(why.contains("8000 by 8000"), "{why}");
+        crate::testing::remove_dir_retry(&dir);
+    }
 
     /// A stem's short names are a lone raw's, an ORF's over its ORI,
     /// and nobody's between two raws that are not siblings; an ORI's
