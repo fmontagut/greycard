@@ -378,12 +378,14 @@ pub fn is_paired_jpeg(raw_path: &Path, jpeg_path: &Path) -> bool {
 }
 
 /// Every candidate lowercase `.raf` stem that a lowercase JPEG stem
-/// could pair with: itself, plus every non-empty prefix immediately
-/// before an ASCII separator (`_`, `-`, `' '`, `'('`).
+/// could pair with, the longest first: itself, then every non-empty
+/// prefix immediately before an ASCII separator (`_`, `-`, `' '`,
+/// `'('`).
 fn paired_raw_stems(jpg_stem_lower: &str) -> impl Iterator<Item = &str> {
     let prefixes = jpg_stem_lower
         .bytes()
         .enumerate()
+        .rev()
         .filter(|&(i, b)| i > 0 && matches!(b, b'_' | b'-' | b' ' | b'('))
         .map(|(i, _)| &jpg_stem_lower[..i]);
     std::iter::once(jpg_stem_lower).chain(prefixes)
@@ -433,7 +435,10 @@ pub fn has_paired_jpeg(entries: &[PathBuf]) -> bool {
 }
 
 /// Group all sibling JPEGs paired with each Fujifilm `.raf` index in
-/// `raws` in `O(N + M)` time, preserving `raws` and `jpegs` order.
+/// `raws` in `O(N + M)` time, preserving `raws` and `jpegs` order. A
+/// JPEG is of the raw with the longest stem that pairs with it, and of
+/// no other: `trip_2.jpg` of `trip_2.RAF`, not of `trip.RAF` too. Where
+/// that raw is not in `raw_meta`, it is of none.
 fn paired_jpegs_by_raw<'a>(
     raws: &[&'a PathBuf],
     raw_meta: &HashMap<usize, greycard_library::Exif>,
@@ -441,7 +446,7 @@ fn paired_jpegs_by_raw<'a>(
 ) -> Vec<(usize, Vec<&'a PathBuf>)> {
     let mut raf_index: HashMap<(Option<&Path>, String), Vec<usize>> = HashMap::new();
     for (i, raw) in raws.iter().enumerate() {
-        if !raw_meta.contains_key(&i) || !is_raf_path(raw) {
+        if !is_raf_path(raw) {
             continue;
         }
         if let Some(stem) = raw.file_stem().and_then(|s| s.to_str())
@@ -466,12 +471,12 @@ fn paired_jpegs_by_raw<'a>(
         }
         let lower = stem.to_ascii_lowercase();
         let parent = jpg.parent();
-        for cand in paired_raw_stems(&lower) {
-            if let Some(indices) = raf_index.get(&(parent, cand.to_string())) {
-                for &raw_i in indices {
-                    by_raw.entry(raw_i).or_default().push(jpg);
-                }
-            }
+        let longest = paired_raw_stems(&lower)
+            .find_map(|cand| raf_index.get(&(parent, cand.to_string())))
+            .into_iter()
+            .flatten();
+        for &raw_i in longest.filter(|i| raw_meta.contains_key(i)) {
+            by_raw.entry(raw_i).or_default().push(jpg);
         }
     }
     by_raw.into_iter().collect()
@@ -5486,6 +5491,44 @@ mod tests {
                 "raw={raw} jpg={jpg}"
             );
         }
+    }
+
+    /// A JPEG is of one raw, the one whose name it holds the most of,
+    /// even where that raw has no style to group by.
+    #[test]
+    fn a_jpeg_pairs_with_the_longest_stem_alone() {
+        let raws = ["trip", "trip_2", "TRIP_2_b"].map(|s| PathBuf::from(format!("/s/{s}.RAF")));
+        let raws: Vec<&PathBuf> = raws.iter().collect();
+        let jpegs = [
+            "trip",
+            "trip_2",
+            "trip_2(1)",
+            "trip_2_b CN",
+            "trip_3",
+            "trip_20",
+        ]
+        .map(|s| PathBuf::from(format!("/s/{s}.jpg")));
+        let jpegs: Vec<&PathBuf> = jpegs.iter().collect();
+        let names = |styled: &[usize]| -> Vec<(usize, Vec<String>)> {
+            let meta = styled.iter().map(|&i| (i, Default::default())).collect();
+            paired_jpegs_by_raw(&raws, &meta, &jpegs)
+                .into_iter()
+                .map(|(i, j)| {
+                    let stem = |p: &&PathBuf| p.file_stem().unwrap().to_str().unwrap().to_string();
+                    (i, j.iter().map(stem).collect())
+                })
+                .collect()
+        };
+        let own = |i: usize, stems: &[&str]| (i, stems.iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            names(&[0, 1, 2]),
+            [
+                own(0, &["trip", "trip_3", "trip_20"]),
+                own(1, &["trip_2", "trip_2(1)"]),
+                own(2, &["trip_2_b CN"]),
+            ]
+        );
+        assert_eq!(names(&[0]), [own(0, &["trip", "trip_3", "trip_20"])]);
     }
 
     #[test]

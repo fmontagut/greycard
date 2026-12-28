@@ -38,7 +38,8 @@ files) when the JPEG's stem is either:
 The separator check prevents false matches such as `IMG_10.jpg`
 pairing with `IMG_1.RAF`, while accepting X RAW Studio's `(1)`
 duplicate suffix when multiple recipes are exported into the same
-folder.
+folder. Where the names of several raws fit, the JPEG is of the longest
+alone: `trip_2.jpg` of `trip_2.RAF`, not of `trip.RAF`.
 
 ## Validation safeguards
 
