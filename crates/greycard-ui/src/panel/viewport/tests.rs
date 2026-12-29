@@ -4062,6 +4062,7 @@ fn film_reference_white_balance_toggles_and_follows_film() {
 /// and the switch stand at As shot until the conversion is off.
 #[test]
 fn a_converting_negative_under_film_reference_previews_its_masks_as_exported() {
+    use greycard_core::color::profile_from_frame;
     use greycard_edit::white::LocalWhite;
     use greycard_engine::stages::{Purpose, stages};
     use greycard_engine::walk::{Input, Kept, NoHold, NoModels, Walked, plan, walk};
