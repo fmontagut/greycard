@@ -199,6 +199,7 @@ neutral.
 | Control | What it does |
 |---|---|
 | **As shot** | On by default: the camera's own white balance. Turn it on to return to it, and off again to get back the white you had. |
+| **Film reference** | On a raw with **Film** on: the light the film stock is made for, daylight or tungsten, and it follows the stock you choose. Turn it off to return to **As shot**. |
 | **Temperature** | 2000 to 12000 K. Higher makes the picture warmer. |
 | **Tint** | −0.05 to +0.05. Positive makes it more magenta, negative more green. |
 | **Auto** | Reads the white balance from the picture. On a raw, its arrow opens the presets. |
