@@ -107,31 +107,21 @@ pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
 
 /// The taking light of `edit`'s film stock, the white a Film reference
 /// develops a raw at, or `None` where the develop takes As shot: Film
-/// off, the pack not loaded yet, the stock unavailable, or a Negative
+/// off or naming no stocks, the pack not loaded yet, the stock unavailable, or a Negative
 /// that converts, whose scan was not lit by the stock's light
 /// (`stages::white_stage`).
 pub(crate) fn reference_white(edit: &Edit) -> Option<greycard_core::TempTint> {
     let film = &edit.film;
-    if !film.enabled || edit.negative.converts() {
+    if !film.acts() || edit.negative.converts() {
         return None;
     }
     let pack = pack_here()?;
-    let negative = if film.negative.is_empty() {
-        film::default_negative(&pack)?
-    } else {
-        film.negative.clone()
-    };
-    let paper = if film.paper.is_empty() {
-        film::default_paper(&pack, &negative).unwrap_or_default()
-    } else {
-        film.paper.clone()
-    };
-    let known = film::offers(&pack, &negative)
-        && (film::scans(&pack, &negative) || film::offers(&pack, &paper));
+    let known = film::offers(&pack, &film.negative)
+        && (film::scans(&pack, &film.negative) || film::offers(&pack, &film.paper));
     if !known {
         return None;
     }
-    film::reference_temp_tint(&pack, &negative)
+    film::reference_temp_tint(&pack, &film.negative)
 }
 
 /// A stock menu's lines: the stocks by group (`film::grouped`), each
