@@ -949,7 +949,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.as_shot_white = Some(camera);
             if st.develop.edit.white_balance == WhiteBalance::AsShot
                 || (st.develop.edit.white_balance == WhiteBalance::FilmReference
-                    && crate::panel::film::reference_white(&st.develop.edit.film).is_none())
+                    && crate::panel::film::reference_white(&st.develop.edit).is_none())
             {
                 app.set_temperature(camera.0);
                 app.set_tint(camera.1);

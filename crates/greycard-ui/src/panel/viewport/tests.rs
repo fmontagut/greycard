@@ -4056,6 +4056,149 @@ fn film_reference_white_balance_toggles_and_follows_film() {
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
 }
 
+/// A converting Negative develops its scan at As shot, and Film
+/// reference is no white of it: the window's masks take their own white
+/// balances from the light the export takes them from, and the sliders
+/// and the switch stand at As shot until the conversion is off.
+#[test]
+fn a_converting_negative_under_film_reference_previews_its_masks_as_exported() {
+    use greycard_edit::white::LocalWhite;
+    use greycard_engine::stages::{Purpose, stages};
+    use greycard_engine::walk::{Input, Kept, NoHold, NoModels, Walked, plan, walk};
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    let pack = greycard_engine::film::made_pack();
+    let stock = greycard_engine::film::default_negative(&pack).unwrap();
+    let paper = greycard_engine::film::default_paper(&pack, &stock).unwrap();
+    let light = greycard_engine::film::reference_temp_tint(&pack, &stock).unwrap();
+    crate::panel::film::offer(&app, pack.clone());
+
+    // A scan, brighter to the right.
+    let frame = Arc::new(RawFrame {
+        width: 64,
+        height: 64,
+        samples: greycard_core::raw::Samples::U16(
+            (0..64 * 64).map(|i| 200 + (i % 64) as u16 * 10).collect(),
+        ),
+        ..daylight_frame()
+    });
+    let profile = profile_from_frame(&frame).unwrap();
+    let shot = resolve_white_balance(&frame, &profile, WhitePoint::AsShot)
+        .unwrap()
+        .temp_tint;
+    assert!((shot.cct - light.cct).abs() > 100.0, "{shot:?} {light:?}");
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.white_balance = WhiteBalance::FilmReference;
+    edit.film = greycard_edit::Film {
+        enabled: true,
+        negative: stock,
+        paper,
+        base: Some(0.0),
+        ..Default::default()
+    };
+    edit.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+
+    let input = Input::Raw(frame.clone());
+    let develop = |purpose: Purpose| -> Walked {
+        greycard_engine::film::with_read(Some(Some(pack.clone())), || {
+            let steps = stages(&edit, &purpose, &input.facts(0), None);
+            let plan = plan(&steps, &purpose, false);
+            let kept = &mut Kept::new();
+            walk(
+                &steps,
+                &plan,
+                &input,
+                kept,
+                &mut NoModels,
+                &mut None,
+                &NoHold,
+            )
+            .expect("the scan develops")
+        })
+    };
+    let shown = develop(Purpose::Viewport).meta;
+    let exported = develop(Purpose::Export(Box::default())).meta;
+    assert_eq!(shown.picture, exported.picture);
+
+    // The viewport's develop landed under the edit.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.held = None;
+        st.develop.base_white = Some(WhiteBase {
+            picture: shown.picture,
+            ..WhiteBase::from(shown.white.as_ref().unwrap(), shown.clip_level)
+        });
+        st.develop.frame = Some((frame.clone(), Box::new(profile)));
+        st.develop.shown_turn = Some((0, current_turn(&st)));
+        st.develop.as_shot_white = Some((shot.cct as f32, shot.duv as f32));
+        crate::panel::edit::show_edit(&st, &edit, &app, None);
+        st.develop.edit = edit.clone();
+    }
+    {
+        let mut st = state.borrow_mut();
+        let (key, white) = crate::panel::picture::white_shown(&mut st, &app);
+        assert!(crate::testing::is_identity(&white), "{white:?}");
+        let export = exported.white_shift().unwrap();
+        // The panel's key, and a step's or the Original's.
+        for key in [key, crate::panel::color::white_key(&edit)] {
+            let preview = crate::panel::color::local_white_shift(&mut st, key).unwrap();
+            for mask in [
+                LocalWhite::Absolute {
+                    temperature: 3000.0,
+                    tint: 0.0,
+                },
+                LocalWhite::Relative {
+                    mired: 40.0,
+                    tint: 0.0,
+                },
+            ] {
+                let px = |shift: &greycard_edit::WhiteShift| {
+                    let m = shift.local(&mask).expect("a light");
+                    greycard_core::color::apply3(&m, [0.4, 0.3, 0.2])
+                };
+                let (window, file) = (px(&preview), px(&export));
+                for (a, b) in window.iter().zip(&file) {
+                    assert!((a - b).abs() < 1e-4, "{mask:?}: {window:?} and {file:?}");
+                }
+            }
+        }
+    }
+
+    // The panel: As shot, no switch to name another, and the edit kept.
+    let switch = || {
+        crate::testing::settle(&app);
+        crate::testing::count_id(&app, "WhiteBalanceSection::film-reference-toggle")
+    };
+    let as_shot = (shot.cct as f32, shot.duv as f32);
+    assert!(app.get_as_shot() && !app.get_film_reference());
+    assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
+    assert_eq!(switch(), 0);
+    app.invoke_develop_changed();
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        WhiteBalance::FilmReference
+    );
+    // The conversion off, the stock's light is back, and off again on.
+    app.set_negative_enabled(false);
+    app.invoke_develop_changed();
+    assert!(app.get_film_reference() && !app.get_as_shot());
+    assert!((app.get_temperature() - light.cct as f32).abs() < 1.0);
+    assert_eq!(switch(), 1);
+    app.set_negative_enabled(true);
+    app.invoke_develop_changed();
+    assert!(app.get_as_shot() && !app.get_film_reference());
+    assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
+    // A slide converts nothing: the stock's light stands.
+    app.set_negative_film_type("slide".into());
+    app.invoke_develop_changed();
+    assert!(app.get_film_reference());
+    assert_eq!(switch(), 1);
+}
+
 /// The Auto button reads the whole picture and sets the white it
 /// finds the way the Neutral dropper does: As shot off, the
 /// temperature and tint moved, one step of the history. A picture

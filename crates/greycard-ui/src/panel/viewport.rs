@@ -2187,7 +2187,7 @@ fn pick_through(
     px: [f32; 3],
     edit: &greycard_edit::Edit,
 ) -> finish::Picked {
-    let key = crate::panel::color::panel_white_key(app, &edit.film);
+    let key = crate::panel::color::panel_white_key(app, edit);
     let m = preview_white(st, key);
     let px: [f32; 3] = std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);
     finish::pick(
@@ -3246,7 +3246,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // the panel's white; the dropper's square, 5x5 or
                     // wider as chosen, is the mean the mask reads a hue
                     // from, near enough.
-                    let key = crate::panel::color::panel_white_key(&app, &st.develop.edit.film);
+                    let key = crate::panel::color::panel_white_key(&app, &st.develop.edit);
                     let m = preview_white(&mut st, key);
                     let px: [f32; 3] =
                         std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);

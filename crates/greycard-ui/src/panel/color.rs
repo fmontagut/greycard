@@ -6,7 +6,7 @@ use greycard_core::color::{Matrix3, resolve_white_balance};
 use greycard_edit::grading::{Grading, Range, Wheel};
 use greycard_edit::harmony::{Harmony, Rule};
 use greycard_edit::mixer::BANDS;
-use greycard_edit::{Edit, Film, LocalWhite, Tint, WhiteBalance, WhiteShift};
+use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::by_name;
@@ -18,7 +18,7 @@ use crate::{App, Shared, State, finish, wheel};
 pub(crate) fn white_key(edit: &Edit) -> WhiteKey {
     match edit.white_balance {
         WhiteBalance::AsShot => (WhiteKind::AsShot, 0.0, 0.0),
-        WhiteBalance::FilmReference => (film_reference(&edit.film), 0.0, 0.0),
+        WhiteBalance::FilmReference => (film_reference(edit), 0.0, 0.0),
         WhiteBalance::Custom { temperature, tint } => {
             (WhiteKind::Custom, temperature as f32, tint as f32)
         }
@@ -27,18 +27,18 @@ pub(crate) fn white_key(edit: &Edit) -> WhiteKey {
     }
 }
 
-/// Film reference under `film`, with its stock's light.
-fn film_reference(film: &Film) -> WhiteKind {
-    WhiteKind::FilmReference(crate::panel::film::reference_white(film))
+/// Film reference in `edit`, with the light it develops at.
+fn film_reference(edit: &Edit) -> WhiteKind {
+    WhiteKind::FilmReference(crate::panel::film::reference_white(edit))
 }
 
-/// The panel's current global white balance key, the panel's edit's
-/// film being `film`.
-pub(crate) fn panel_white_key(app: &App, film: &Film) -> WhiteKey {
+/// The panel's current global white balance key, the panel's edit
+/// being `edit`.
+pub(crate) fn panel_white_key(app: &App, edit: &Edit) -> WhiteKey {
     let kind = if app.get_as_shot() {
         WhiteKind::AsShot
     } else if app.get_film_reference() {
-        film_reference(film)
+        film_reference(edit)
     } else {
         WhiteKind::Custom
     };
@@ -47,11 +47,13 @@ pub(crate) fn panel_white_key(app: &App, film: &Film) -> WhiteKey {
 
 /// Whether `edit`'s global white balance renders as `start`'s: nothing
 /// for the White Balance section's reset to do, and no Develop dot for
-/// a dormant `FilmReference` while Film is off.
+/// a dormant `FilmReference` while Film is off or a Negative converts.
 pub(crate) fn white_stands_as(edit: &Edit, start: &Edit) -> bool {
     fn effective(e: &Edit) -> &WhiteBalance {
         match e.white_balance {
-            WhiteBalance::FilmReference if !e.film.enabled => &WhiteBalance::AsShot,
+            WhiteBalance::FilmReference if !e.film.enabled || e.negative.converts() => {
+                &WhiteBalance::AsShot
+            }
             ref wb => wb,
         }
     }
@@ -764,7 +766,8 @@ fn render_hue_circle(n: usize) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
 pub(crate) enum WhiteKind {
     AsShot,
     /// The film's taking light, resolved from the film of the edit the
-    /// key is of; none (developed as As shot) with no light to name.
+    /// key is of; none (developed as As shot) with no light to name,
+    /// or where that edit's Negative converts.
     FilmReference(Option<greycard_core::TempTint>),
     Custom,
 }
@@ -1080,7 +1083,7 @@ pub(crate) fn panel_local_white(app: &App) -> LocalWhite {
 /// The panel's global white as the temperature and tint a mask's
 /// offset is from.
 fn panel_global(st: &mut State, app: &App) -> Option<greycard_core::TempTint> {
-    let key = panel_white_key(app, &st.develop.edit.film);
+    let key = panel_white_key(app, &st.develop.edit);
     global_white(st, key, white_profile)
 }
 
@@ -1091,7 +1094,7 @@ fn at_global(st: &mut State, app: &App) -> Option<(f32, f32)> {
     if app.get_local_wb_relative() {
         return Some((0.0, 0.0));
     }
-    let key = panel_white_key(app, &st.develop.edit.film);
+    let key = panel_white_key(app, &st.develop.edit);
     global_temp_tint(st, key)
         .map(|(temperature, tint)| (temperature.clamp(2000.0, 12000.0), tint.clamp(-0.05, 0.05)))
 }
@@ -1268,8 +1271,11 @@ fn film_reference_switched(st: &mut State, app: &App) {
     forget_before_as_shot(st);
     if app.get_film_reference() {
         app.set_as_shot(false);
-        let film = crate::panel::film::read(app, &st.develop.edit.film);
-        if let Some(tt) = crate::panel::film::reference_white(&film) {
+        let edit = Edit {
+            film: crate::panel::film::read(app, &st.develop.edit.film),
+            ..st.develop.edit.clone()
+        };
+        if let Some(tt) = crate::panel::film::reference_white(&edit) {
             app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
             app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
         }

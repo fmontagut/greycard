@@ -1642,15 +1642,12 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     );
     let dormant_film_ref = !picture
         && base.white_balance == WhiteBalance::FilmReference
-        && crate::panel::film::reference_white(&base.film).is_none();
+        && crate::panel::film::reference_white(base).is_none();
     edit.white_balance =
         if (foreign || dormant_film_ref) && app.get_as_shot() && !app.get_film_reference() {
             base.white_balance.clone()
         } else {
-            panel_white(
-                crate::panel::color::panel_white_key(app, &edit.film),
-                picture,
-            )
+            panel_white(crate::panel::color::panel_white_key(app, &edit), picture)
         };
     edit.noise.enabled = app.get_noise_enabled();
     edit.noise.profiled = app.get_denoise();
@@ -1810,7 +1807,7 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
     let camera = st.develop.as_shot_white.or(picture.then_some((0.0, 0.0)));
     match edit.white_balance {
         WhiteBalance::FilmReference if !foreign => {
-            if let Some(tt) = crate::panel::film::reference_white(&edit.film) {
+            if let Some(tt) = crate::panel::film::reference_white(edit) {
                 app.set_as_shot(false);
                 app.set_film_reference(true);
                 app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
@@ -2465,12 +2462,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 crate::panel::film::show_stocks(&app, &st.develop.edit.film);
             }
-            // Film switched or stock changed while Film reference white
-            // balance is set: update the sliders and toggle at once.
+            // Film switched, its stock changed, or a Negative's
+            // conversion switched while Film reference white balance is
+            // set: update the sliders and toggle at once.
             if st.develop.edit.white_balance == WhiteBalance::FilmReference
                 && (st.develop.edit.film.enabled != was.film.enabled
                     || st.develop.edit.film.negative != was.film.negative
-                    || st.develop.edit.film.paper != was.film.paper)
+                    || st.develop.edit.film.paper != was.film.paper
+                    || st.develop.edit.negative.converts() != was.negative.converts())
             {
                 show_white(&st, &st.develop.edit, &app);
             }

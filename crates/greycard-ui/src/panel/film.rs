@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use greycard_edit::{Film, FilmFormat, LensFilter};
+use greycard_edit::{Edit, Film, FilmFormat, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -105,10 +105,14 @@ pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
     }
 }
 
-/// The active film stock's taking light on the panel, or `None` when
-/// Film is off, the pack is not loaded yet, or the stock is unavailable.
-pub(crate) fn reference_white(film: &Film) -> Option<greycard_core::TempTint> {
-    if !film.enabled {
+/// The taking light of `edit`'s film stock, the white a Film reference
+/// develops a raw at, or `None` where the develop takes As shot: Film
+/// off, the pack not loaded yet, the stock unavailable, or a Negative
+/// that converts, whose scan was not lit by the stock's light
+/// (`stages::white_stage`).
+pub(crate) fn reference_white(edit: &Edit) -> Option<greycard_core::TempTint> {
+    let film = &edit.film;
+    if !film.enabled || edit.negative.converts() {
         return None;
     }
     let pack = pack_here()?;

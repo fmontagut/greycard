@@ -22,11 +22,11 @@ In `stages()`, `WhiteBalance::FilmReference` resolves to `WhitePoint::TempTint(t
 
 ## UI behavior
 
-To start opt-in and keep the change small, **Film reference** appears as a switch below **As shot** in the Color panel's White Balance section whenever Film is on and known on a raw:
+To start opt-in and keep the change small, **Film reference** appears as a switch below **As shot** in the Color panel's White Balance section whenever Film is on and known on a raw, and no Negative converts:
 
 - Switching **Film reference** on turns **As shot** off and shows the active stock's Temperature and Tint on the sliders.
 - Switching **Film reference** off returns to **As shot** so flipping the switch compares the two directly.
 - Dragging Temperature or Tint (or using Auto, Neutral, or a preset) turns **Film reference** off and switches to `Custom`, starting from the stock's light when dragging a slider.
-- Turning Film off falls back visually to **As shot** while preserving `WhiteBalance::FilmReference` in the edit if Film is turned back on without changing white balance.
+- Turning Film off, or a Negative's conversion on, falls back visually to **As shot** while preserving `WhiteBalance::FilmReference` in the edit, which comes back with Film on and the conversion off if the white balance was not changed. The masks' own white balances are then taken from the scan's As shot white, as the export takes them.
 
 Keeping `WhiteBalance::FilmReference` as a first-class mode in `greycard-edit` and `greycard-engine` means any future White Balance menu refactor can expose it as a single entry without changing the engine or sidecar format.

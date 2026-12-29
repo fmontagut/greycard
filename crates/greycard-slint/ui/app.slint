@@ -7632,7 +7632,10 @@ export component App inherits Window {
                                     reset-clicked => { root.section-reset(section); }
                                     as-shot <=> root.as-shot;
                                     film-reference <=> root.film-reference;
-                                    film-reference-available: root.film-enabled && root.film-available && root.film-known && !root.picture-open;
+                                    // Not while a Negative converts: its scan
+                                    // develops at As shot, whatever the stock.
+                                    film-reference-available: root.film-enabled && root.film-available && root.film-known && !root.picture-open
+                                        && !(root.negative-enabled && root.negative-film-type != "slide");
                                     collapsed-wb <=> root.collapsed-wb;
                                     opened-alone => { root.alone-with-masks(); }
                                     picking <=> root.picking;
