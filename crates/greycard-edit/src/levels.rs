@@ -77,13 +77,13 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// at landing.
 pub const FILM_FORMAT_LEVEL: u32 = 45;
 
+/// The level of film reference white balance (`WhiteBalance::FilmReference`):
+/// a named number, settled at landing.
+pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 46;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
-
-/// The level of film reference white balance (`WhiteBalance::FilmReference`):
-/// a named number, settled at landing.
-pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 43;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -360,14 +360,6 @@ pub const LEVELS: &[Level] = &[
                     .any(|a| a.look.grading.harmony.is_some())
         },
     },
-    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
-    // A build before it reads the unknown mode as As shot and would drop it on
-    // a write.
-    Level {
-        level: FILM_REFERENCE_WHITE_LEVEL,
-        name: "WhiteBalance::FilmReference",
-        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
-    },
     // 2026-12-28: a film format other than 35 mm, the film on or off. An
     // earlier build prints the frame as 35 mm and would drop it. 35 mm
     // is what it reads, and holds nothing. 43 and 44 are promised
@@ -376,6 +368,14 @@ pub const LEVELS: &[Level] = &[
         level: FILM_FORMAT_LEVEL,
         name: "film.format",
         holds: |e| e.film.format != crate::FilmFormat::Mm35,
+    },
+    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
+    // A build before it reads the unknown mode as As shot and would drop it on
+    // a write.
+    Level {
+        level: FILM_REFERENCE_WHITE_LEVEL,
+        name: "WhiteBalance::FilmReference",
+        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
     },
 ];
 
@@ -677,6 +677,30 @@ mod tests {
                 };
                 assert_eq!(write_floor([&edit]), want, "{format:?}");
             }
+        }
+    }
+
+    /// Film reference white balance holds its level, past the film
+    /// format's, the film on or off; the other whites hold none.
+    #[test]
+    fn a_film_reference_white_holds_its_level() {
+        use crate::WhiteBalance;
+        assert_eq!(FILM_REFERENCE_WHITE_LEVEL, 46);
+        for enabled in [true, false] {
+            let mut edit = Edit::default();
+            edit.film.enabled = enabled;
+            edit.film.negative = "kodak_portra_400".into();
+            edit.film.format = crate::FilmFormat::SixSeven;
+            assert_eq!(write_floor([&edit]), FILM_FORMAT_LEVEL);
+            edit.white_balance = WhiteBalance::FilmReference;
+            assert_eq!(write_floor([&edit]), FILM_REFERENCE_WHITE_LEVEL);
+            edit.film.format = crate::FilmFormat::Mm35;
+            assert_eq!(write_floor([&edit]), FILM_REFERENCE_WHITE_LEVEL);
+            edit.white_balance = WhiteBalance::Custom {
+                temperature: 5000.0,
+                tint: 0.0,
+            };
+            assert_eq!(write_floor([&edit]), 21);
         }
     }
 
