@@ -1647,7 +1647,10 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         if (foreign || dormant_film_ref) && app.get_as_shot() && !app.get_film_reference() {
             base.white_balance.clone()
         } else {
-            panel_white(crate::panel::color::panel_white_key(app), picture)
+            panel_white(
+                crate::panel::color::panel_white_key(app, &edit.film),
+                picture,
+            )
         };
     edit.noise.enabled = app.get_noise_enabled();
     edit.noise.profiled = app.get_denoise();

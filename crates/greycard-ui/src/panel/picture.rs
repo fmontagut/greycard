@@ -20,8 +20,8 @@ use crate::{App, State, WORKER};
 /// masks' own, and its matrix.
 pub(crate) fn white_shown(st: &mut State, app: &App) -> (WhiteKey, Matrix3) {
     let key = match crate::panel::original::shown(st).or(st.develop.peek.as_ref()) {
-        Some(p) => white_key(&p.white_balance),
-        None => crate::panel::color::panel_white_key(app),
+        Some(p) => white_key(p),
+        None => crate::panel::color::panel_white_key(app, &st.develop.edit.film),
     };
     // A held picture was developed at its own white balance; the open
     // frame is already the next one.

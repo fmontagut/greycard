@@ -6,18 +6,19 @@ use greycard_core::color::{Matrix3, resolve_white_balance};
 use greycard_edit::grading::{Grading, Range, Wheel};
 use greycard_edit::harmony::{Harmony, Rule};
 use greycard_edit::mixer::BANDS;
-use greycard_edit::{Edit, LocalWhite, Tint, WhiteBalance, WhiteShift};
+use greycard_edit::{Edit, Film, LocalWhite, Tint, WhiteBalance, WhiteShift};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::by_name;
 use crate::worker::{WhiteBase, Worker};
 use crate::{App, Shared, State, finish, wheel};
 
-/// The panel's white balance key for an edit's white balance.
-pub(crate) fn white_key(wb: &WhiteBalance) -> WhiteKey {
-    match *wb {
+/// The panel's white balance key for an edit's white balance: a Film
+/// reference's light is that edit's own film's, not the panel's.
+pub(crate) fn white_key(edit: &Edit) -> WhiteKey {
+    match edit.white_balance {
         WhiteBalance::AsShot => (WhiteKind::AsShot, 0.0, 0.0),
-        WhiteBalance::FilmReference => (WhiteKind::FilmReference, 0.0, 0.0),
+        WhiteBalance::FilmReference => (film_reference(&edit.film), 0.0, 0.0),
         WhiteBalance::Custom { temperature, tint } => {
             (WhiteKind::Custom, temperature as f32, tint as f32)
         }
@@ -26,12 +27,18 @@ pub(crate) fn white_key(wb: &WhiteBalance) -> WhiteKey {
     }
 }
 
-/// The panel's current global white balance key.
-pub(crate) fn panel_white_key(app: &App) -> WhiteKey {
+/// Film reference under `film`, with its stock's light.
+fn film_reference(film: &Film) -> WhiteKind {
+    WhiteKind::FilmReference(crate::panel::film::reference_white(film))
+}
+
+/// The panel's current global white balance key, the panel's edit's
+/// film being `film`.
+pub(crate) fn panel_white_key(app: &App, film: &Film) -> WhiteKey {
     let kind = if app.get_as_shot() {
         WhiteKind::AsShot
     } else if app.get_film_reference() {
-        WhiteKind::FilmReference
+        film_reference(film)
     } else {
         WhiteKind::Custom
     };
@@ -753,10 +760,12 @@ fn render_hue_circle(n: usize) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
 }
 
 /// Which global white balance mode the panel holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WhiteKind {
     AsShot,
-    FilmReference,
+    /// The film's taking light, resolved from the film of the edit the
+    /// key is of; none (developed as As shot) with no light to name.
+    FilmReference(Option<greycard_core::TempTint>),
     Custom,
 }
 
@@ -921,14 +930,9 @@ pub(crate) fn white_from(
     let (Some(base), Some((frame, _))) = (base, st.develop.frame.as_ref()) else {
         return IDENTITY;
     };
-    let white = panel_white(panel, false);
-    let white_point = match white {
-        WhiteBalance::FilmReference => crate::panel::film::reference_white(&st.develop.edit.film)
-            .map_or(
-                greycard_core::WhitePoint::AsShot,
-                greycard_core::WhitePoint::TempTint,
-            ),
-        _ => white.white_point(),
+    let white_point = match panel.0 {
+        WhiteKind::FilmReference(Some(light)) => greycard_core::WhitePoint::TempTint(light),
+        _ => panel_white(panel, false).white_point(),
     };
     match resolve_white_balance(frame, &profile, white_point) {
         // The arithmetic a mask's own white balance is made with too,
@@ -1037,12 +1041,8 @@ fn global_white(
                 duv: tint as f64,
             });
         }
-        WhiteKind::FilmReference => {
-            if let Some(tt) = crate::panel::film::reference_white(&st.develop.edit.film) {
-                return Some(tt);
-            }
-        }
-        WhiteKind::AsShot => {}
+        WhiteKind::FilmReference(Some(light)) => return Some(light),
+        WhiteKind::FilmReference(None) | WhiteKind::AsShot => {}
     }
     let profile = through(st)?;
     let (frame, _) = st.develop.frame.as_ref()?;
@@ -1080,7 +1080,8 @@ pub(crate) fn panel_local_white(app: &App) -> LocalWhite {
 /// The panel's global white as the temperature and tint a mask's
 /// offset is from.
 fn panel_global(st: &mut State, app: &App) -> Option<greycard_core::TempTint> {
-    global_white(st, panel_white_key(app), white_profile)
+    let key = panel_white_key(app, &st.develop.edit.film);
+    global_white(st, key, white_profile)
 }
 
 /// A mask's sliders at the global's white: its temperature and tint
@@ -1090,7 +1091,8 @@ fn at_global(st: &mut State, app: &App) -> Option<(f32, f32)> {
     if app.get_local_wb_relative() {
         return Some((0.0, 0.0));
     }
-    global_temp_tint(st, panel_white_key(app))
+    let key = panel_white_key(app, &st.develop.edit.film);
+    global_temp_tint(st, key)
         .map(|(temperature, tint)| (temperature.clamp(2000.0, 12000.0), tint.clamp(-0.05, 0.05)))
 }
 
@@ -1154,8 +1156,8 @@ pub(crate) fn slider_reset(panel: (f32, f32), home: (f32, f32), which: &str) -> 
 pub(crate) fn panel_white((kind, temperature, tint): WhiteKey, picture: bool) -> WhiteBalance {
     match kind {
         WhiteKind::AsShot => WhiteBalance::AsShot,
-        WhiteKind::FilmReference if !picture => WhiteBalance::FilmReference,
-        WhiteKind::FilmReference => WhiteBalance::AsShot,
+        WhiteKind::FilmReference(_) if !picture => WhiteBalance::FilmReference,
+        WhiteKind::FilmReference(_) => WhiteBalance::AsShot,
         WhiteKind::Custom if picture => WhiteBalance::offset_of(temperature as f64, tint as f64),
         WhiteKind::Custom => WhiteBalance::Custom {
             temperature: temperature as f64,
