@@ -938,14 +938,15 @@ fn the_window_names_the_film_reference_the_develop_takes() {
     offer(&app, pack.clone());
     let stock = film::default_negative(&pack).unwrap();
     let paper = film::default_paper(&pack, &stock).unwrap();
+    let (stock, paper) = (stock.as_str(), paper.as_str());
     let mut edit = state.borrow().develop.edit.clone();
     edit.white_balance = greycard_edit::WhiteBalance::FilmReference;
     for (negative, paper, lit) in [
-        (stock.as_str(), paper.as_str(), true),
+        (stock, paper, true),
         ("", "", false),
-        (&stock, "", false),
-        ("", &paper, false),
-        ("no_such_film", &paper, false),
+        (stock, "", false),
+        ("", paper, false),
+        ("no_such_film", paper, false),
     ] {
         edit.film = Film {
             enabled: true,

@@ -107,9 +107,9 @@ pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
 
 /// The taking light of `edit`'s film stock, the white a Film reference
 /// develops a raw at, or `None` where the develop takes As shot: Film
-/// off or naming no stocks, the pack not loaded yet, the stock unavailable, or a Negative
-/// that converts, whose scan was not lit by the stock's light
-/// (`stages::white_stage`).
+/// off or naming no stocks, the pack not loaded yet, the stock
+/// unavailable, or a Negative that converts, whose scan was not lit by
+/// the stock's light (`stages::white_stage`).
 pub(crate) fn reference_white(edit: &Edit) -> Option<greycard_core::TempTint> {
     let film = &edit.film;
     if !film.acts() || edit.negative.converts() {
