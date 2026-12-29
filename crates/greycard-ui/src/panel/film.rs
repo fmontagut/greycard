@@ -97,6 +97,37 @@ pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
     PACK.with(|p| *p.borrow_mut() = Some(pack));
     app.set_film_available(true);
     show_stocks(app, &current(app));
+    if let Some(state) = STATE.with(|s| s.borrow().clone())
+        && let Ok(st) = state.try_borrow()
+        && st.develop.edit.white_balance == greycard_edit::WhiteBalance::FilmReference
+    {
+        crate::panel::edit::show_white(&st, &st.develop.edit, app);
+    }
+}
+
+/// The active film stock's taking light on the panel, or `None` when
+/// Film is off, the pack is not loaded yet, or the stock is unavailable.
+pub(crate) fn reference_white(film: &Film) -> Option<greycard_core::TempTint> {
+    if !film.enabled {
+        return None;
+    }
+    let pack = pack_here()?;
+    let negative = if film.negative.is_empty() {
+        film::default_negative(&pack)?
+    } else {
+        film.negative.clone()
+    };
+    let paper = if film.paper.is_empty() {
+        film::default_paper(&pack, &negative).unwrap_or_default()
+    } else {
+        film.paper.clone()
+    };
+    let known = film::offers(&pack, &negative)
+        && (film::scans(&pack, &negative) || film::offers(&pack, &paper));
+    if !known {
+        return None;
+    }
+    film::reference_temp_tint(&pack, &negative)
 }
 
 /// A stock menu's lines: the stocks by group (`film::grouped`), each

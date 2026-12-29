@@ -946,12 +946,16 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 }
             };
             st.develop.as_shot_white = Some(camera);
-            if st.develop.edit.white_balance == WhiteBalance::AsShot {
+            if st.develop.edit.white_balance == WhiteBalance::AsShot
+                || (st.develop.edit.white_balance == WhiteBalance::FilmReference
+                    && crate::panel::film::reference_white(&st.develop.edit.film).is_none())
+            {
                 app.set_temperature(camera.0);
                 app.set_tint(camera.1);
             }
             if let Some(t) = st.launch.preview_temperature.take() {
                 app.set_as_shot(false);
+                app.set_film_reference(false);
                 app.set_temperature(t);
             }
             // A file read again under the Original on show: its

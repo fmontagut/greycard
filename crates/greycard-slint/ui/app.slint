@@ -1850,6 +1850,7 @@ export component App inherits Window {
     in-out property <float> saturation: 0;
     in-out property <float> vibrance: 0;
     in-out property <bool> as-shot: true;
+    in-out property <bool> film-reference: false;
     // The curves: which of the two the section shows, "Parametric" or
     // "Point" (both apply); the parametric curve's four amounts and
     // three splits; the point curves as flat x, y pairs per channel;
@@ -2616,6 +2617,9 @@ export component App inherits Window {
     // As shot switched on the panel (`panel::color`): on, the
     // sliders go back to the camera's white.
     callback as-shot-toggled();
+    // Film reference switched on the panel (`panel::color`): on, the
+    // sliders go to the active film stock's taking light.
+    callback film-reference-toggled();
     // A double-click on the global Temperature or Tint (`panel::color`):
     // that slider back to the camera's value.
     callback wb-slider-reset(string);
@@ -7612,6 +7616,8 @@ export component App inherits Window {
                                     reset-live: root.section-resets.white-balance;
                                     reset-clicked => { root.section-reset(section); }
                                     as-shot <=> root.as-shot;
+                                    film-reference <=> root.film-reference;
+                                    film-reference-available: root.film-enabled && root.film-available && root.film-known && !root.picture-open;
                                     collapsed-wb <=> root.collapsed-wb;
                                     opened-alone => { root.alone-with-masks(); }
                                     picking <=> root.picking;
@@ -7633,6 +7639,7 @@ export component App inherits Window {
                                     tint-max: root.picture-tint-max;
                                     develop-changed => { root.develop-changed(); }
                                     as-shot-toggled => { root.as-shot-toggled(); }
+                                    film-reference-toggled => { root.film-reference-toggled(); }
                                     wb-slider-reset(w) => { root.wb-slider-reset(w); }
                                 }
                                 // The chosen mask's own white balance: the light

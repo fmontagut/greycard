@@ -3991,6 +3991,71 @@ fn moving_temperature_turns_as_shot_off_and_as_shot_puts_it_back() {
     assert_eq!(patch(&app), neutral);
 }
 
+#[test]
+fn film_reference_white_balance_toggles_and_follows_film() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let as_shot = (4200.0_f32, -0.002_f32);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.as_shot_white = Some(as_shot);
+    }
+    app.set_as_shot(true);
+    app.set_temperature(as_shot.0);
+    app.set_tint(as_shot.1);
+
+    let pack = greycard_engine::film::made_pack();
+    let stock = greycard_engine::film::default_negative(&pack).unwrap();
+    let expected = greycard_engine::film::reference_temp_tint(&pack, &stock).unwrap();
+    crate::panel::film::offer(&app, pack);
+
+    // Enable Film so the Film reference switch is available.
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(!app.get_film_reference());
+
+    // Turn Film reference on: As shot turns off and sliders show the stock's light.
+    app.set_film_reference(true);
+    app.invoke_film_reference_toggled();
+    assert!(app.get_film_reference());
+    assert!(!app.get_as_shot());
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        greycard_edit::WhiteBalance::FilmReference
+    );
+    assert!((app.get_temperature() - expected.cct as f32).abs() < 1.0);
+    assert!((app.get_tint() - expected.duv as f32).abs() < 1e-4);
+
+    // Turn Film off: falls back visually to As shot while preserving FilmReference.
+    app.set_film_enabled(false);
+    app.invoke_develop_changed();
+    assert!(app.get_as_shot());
+    assert!(!app.get_film_reference());
+    assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        greycard_edit::WhiteBalance::FilmReference
+    );
+
+    // Turn Film back on: Film reference comes back.
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(app.get_film_reference());
+    assert!(!app.get_as_shot());
+
+    // Turning Film reference off returns to As shot.
+    app.set_film_reference(false);
+    app.invoke_film_reference_toggled();
+    assert!(app.get_as_shot());
+    assert!(!app.get_film_reference());
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        greycard_edit::WhiteBalance::AsShot
+    );
+    assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
+}
+
 /// The Auto button reads the whole picture and sets the white it
 /// finds the way the Neutral dropper does: As shot off, the
 /// temperature and tint moved, one step of the history. A picture
@@ -5307,14 +5372,16 @@ fn no_white_moves_a_monochrome_raw_on_the_panel() {
     let mut st = state.borrow_mut();
     st.develop.base_white = Some(WhiteBase::from(&shot, 1.0));
     st.develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    use crate::panel::color::WhiteKind;
     let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let shift = crate::panel::color::local_white_shift(&mut st, (false, 3000.0, 0.01)).unwrap();
+    let shift =
+        crate::panel::color::local_white_shift(&mut st, (WhiteKind::Custom, 3000.0, 0.01)).unwrap();
     let lamp = greycard_edit::white::LocalWhite::Absolute {
         temperature: 2500.0,
         tint: -0.01,
     };
     assert_eq!(shift.local(&lamp), Some(identity));
-    let preview = crate::panel::color::preview_white(&mut st, (false, 3000.0, 0.01));
+    let preview = crate::panel::color::preview_white(&mut st, (WhiteKind::Custom, 3000.0, 0.01));
     for (r, row) in preview.iter().enumerate() {
         for (c, v) in row.iter().enumerate() {
             assert!(
@@ -5340,29 +5407,37 @@ fn a_held_picture_keeps_its_masks_whites() {
     let mut st = state.borrow_mut();
     st.develop.base_white = Some(WhiteBase::from(&shot, 1.0));
     st.develop.frame = Some((Arc::new(frame), Box::new(profile)));
-    let own = crate::panel::color::local_white_shift(&mut st, (true, 0.0, 0.0)).expect("a raw's");
+    use crate::panel::color::WhiteKind;
+    let own = crate::panel::color::local_white_shift(&mut st, (WhiteKind::AsShot, 0.0, 0.0))
+        .expect("a raw's");
     // An offset is from the panel's white: As shot, the develop's
     // own; a global slider ahead of the develop, that slider's,
     // with the develop's gains and matrix kept.
     assert_eq!(own.global, shot.temp_tint);
-    let ahead = crate::panel::color::local_white_shift(&mut st, (false, 6100.0, 0.001)).unwrap();
+    let ahead = crate::panel::color::local_white_shift(&mut st, (WhiteKind::Custom, 6100.0, 0.001))
+        .unwrap();
     assert_eq!(ahead.global.cct, 6100.0);
     assert_eq!(ahead.global.duv, 0.001f32 as f64);
     assert_eq!(ahead.camera(), own.camera());
-    let own = crate::panel::color::local_white_shift(&mut st, (true, 0.0, 0.0)).unwrap();
+    let own =
+        crate::panel::color::local_white_shift(&mut st, (WhiteKind::AsShot, 0.0, 0.0)).unwrap();
     // The next file chosen: the picture held, the frame gone and
     // the develop's white not yet the next one's.
     st.develop.held = Some(st.develop.edit.clone());
     st.develop.frame = None;
     st.develop.base_white = None;
-    let held =
-        crate::panel::color::local_white_shift(&mut st, (true, 0.0, 0.0)).expect("the held one's");
+    let held = crate::panel::color::local_white_shift(&mut st, (WhiteKind::AsShot, 0.0, 0.0))
+        .expect("the held one's");
     assert_eq!(held.camera(), own.camera());
     // Its develop landed: the next frame's own, here none.
     st.develop.held = None;
-    assert!(crate::panel::color::local_white_shift(&mut st, (true, 0.0, 0.0)).is_none());
+    assert!(
+        crate::panel::color::local_white_shift(&mut st, (WhiteKind::AsShot, 0.0, 0.0)).is_none()
+    );
     st.develop.held = Some(st.develop.edit.clone());
-    assert!(crate::panel::color::local_white_shift(&mut st, (true, 0.0, 0.0)).is_none());
+    assert!(
+        crate::panel::color::local_white_shift(&mut st, (WhiteKind::AsShot, 0.0, 0.0)).is_none()
+    );
 }
 
 /// A mask's own white balance on the panel: switched on it starts
@@ -5475,7 +5550,10 @@ fn a_pictures_white_balance_is_an_offset_from_its_own_white() {
         own,
     )
     .unwrap();
-    let preview = crate::panel::color::preview_white(&mut state.borrow_mut(), (false, mired, 0.0));
+    let preview = crate::panel::color::preview_white(
+        &mut state.borrow_mut(),
+        (crate::panel::color::WhiteKind::Custom, mired, 0.0),
+    );
     assert_eq!(preview, adaptation(own, light).unwrap());
     // The double-click: the slider alone back to none, As shot
     // left off; both at none is As shot, the offset of zero.
@@ -5657,8 +5735,11 @@ fn a_masks_white_on_a_picture_adds_to_the_global() {
     let edit = read_edit(&app, &state.borrow().develop.edit, Some(0));
     let global = greycard_edit::white::picture_light(&edit.white_balance, own).unwrap();
     let mask = edit.adjustments[0].look.white_balance;
-    let shift = crate::panel::color::local_white_shift(&mut state.borrow_mut(), (false, 30.0, 0.0))
-        .expect("a picture's");
+    let shift = crate::panel::color::local_white_shift(
+        &mut state.borrow_mut(),
+        (crate::panel::color::WhiteKind::Custom, 30.0, 0.0),
+    )
+    .expect("a picture's");
     assert_eq!(shift.global, global);
     let target = mask.temp_tint(global).unwrap();
     assert!((1e6 / own.cct - 1e6 / target.cct - 50.0).abs() < 1e-3);
@@ -5875,7 +5956,11 @@ fn a_masks_white_balance_keeps_its_light_while_switched_off() {
     // makes, none.
     let shift = crate::panel::color::local_white_shift(
         &mut state.borrow_mut(),
-        (true, app.get_temperature(), app.get_tint()),
+        (
+            crate::panel::color::WhiteKind::AsShot,
+            app.get_temperature(),
+            app.get_tint(),
+        ),
     )
     .expect("a raw's");
     let m = shift.local(&stored()).expect("a light");

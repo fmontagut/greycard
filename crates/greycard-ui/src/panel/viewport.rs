@@ -810,6 +810,7 @@ pub(crate) fn white_from_neutral(
             return Ok(());
         }
         app.set_as_shot(false);
+        app.set_film_reference(false);
         app.set_temperature((light.cct as f32).clamp(2000.0, 12000.0));
         app.set_tint((light.duv as f32).clamp(-0.05, 0.05));
         drop(st);
@@ -850,6 +851,7 @@ pub(crate) fn white_from_neutral(
         return Ok(());
     }
     app.set_as_shot(false);
+    app.set_film_reference(false);
     app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
     app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
     drop(st);
@@ -886,6 +888,7 @@ fn picture_from_neutral(
     }
     let (mired, tint) = greycard_edit::white::offset_to(light, own);
     app.set_as_shot(false);
+    app.set_film_reference(false);
     app.set_temperature(mired as f32);
     app.set_tint(tint as f32);
     drop(st);
@@ -2180,7 +2183,7 @@ fn pick_through(
     px: [f32; 3],
     edit: &greycard_edit::Edit,
 ) -> finish::Picked {
-    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
+    let key = crate::panel::color::panel_white_key(app);
     let m = preview_white(st, key);
     let px: [f32; 3] = std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);
     finish::pick(
@@ -3236,7 +3239,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // the panel's white; the dropper's square, 5x5 or
                     // wider as chosen, is the mean the mask reads a hue
                     // from, near enough.
-                    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
+                    let key = crate::panel::color::panel_white_key(&app);
                     let m = preview_white(&mut st, key);
                     let px: [f32; 3] =
                         std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);

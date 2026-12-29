@@ -15,11 +15,39 @@ use crate::{App, Shared, State, finish, wheel};
 /// The panel's white balance key for an edit's white balance.
 pub(crate) fn white_key(wb: &WhiteBalance) -> WhiteKey {
     match *wb {
-        WhiteBalance::AsShot => (true, 0.0, 0.0),
-        WhiteBalance::Custom { temperature, tint } => (false, temperature as f32, tint as f32),
+        WhiteBalance::AsShot => (WhiteKind::AsShot, 0.0, 0.0),
+        WhiteBalance::FilmReference => (WhiteKind::FilmReference, 0.0, 0.0),
+        WhiteBalance::Custom { temperature, tint } => {
+            (WhiteKind::Custom, temperature as f32, tint as f32)
+        }
         // A picture's sliders are its offset, mired and Duv.
-        WhiteBalance::Offset { mired, tint } => (false, mired as f32, tint as f32),
+        WhiteBalance::Offset { mired, tint } => (WhiteKind::Custom, mired as f32, tint as f32),
     }
+}
+
+/// The panel's current global white balance key.
+pub(crate) fn panel_white_key(app: &App) -> WhiteKey {
+    let kind = if app.get_as_shot() {
+        WhiteKind::AsShot
+    } else if app.get_film_reference() {
+        WhiteKind::FilmReference
+    } else {
+        WhiteKind::Custom
+    };
+    (kind, app.get_temperature(), app.get_tint())
+}
+
+/// Whether `edit`'s global white balance renders as `start`'s: nothing
+/// for the White Balance section's reset to do, and no Develop dot for
+/// a dormant `FilmReference` while Film is off.
+pub(crate) fn white_stands_as(edit: &Edit, start: &Edit) -> bool {
+    fn effective(e: &Edit) -> &WhiteBalance {
+        match e.white_balance {
+            WhiteBalance::FilmReference if !e.film.enabled => &WhiteBalance::AsShot,
+            ref wb => wb,
+        }
+    }
+    effective(edit) == effective(start)
 }
 
 /// Eight band values from the panel's model, short ones padded.
@@ -723,8 +751,16 @@ fn render_hue_circle(n: usize) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
     buf
 }
 
-/// The panel's white balance: as shot, temperature, tint.
-pub(crate) type WhiteKey = (bool, f32, f32);
+/// Which global white balance mode the panel holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhiteKind {
+    AsShot,
+    FilmReference,
+    Custom,
+}
+
+/// The panel's white balance: mode, temperature, tint.
+pub(crate) type WhiteKey = (WhiteKind, f32, f32);
 
 /// The working-space matrix that takes the image on the GPU from the
 /// white balance it was developed at to the panel's: the panel's camera
@@ -828,7 +864,15 @@ pub(crate) fn white_from(st: &mut State, panel: WhiteKey, base: Option<WhiteBase
         return IDENTITY;
     };
     let white = panel_white(panel, false);
-    match resolve_white_balance(frame, &profile, white.white_point()) {
+    let white_point = match white {
+        WhiteBalance::FilmReference => crate::panel::film::reference_white(&st.develop.edit.film)
+            .map_or(
+                greycard_core::WhitePoint::AsShot,
+                greycard_core::WhitePoint::TempTint,
+            ),
+        _ => white.white_point(),
+    };
+    match resolve_white_balance(frame, &profile, white_point) {
         // The arithmetic a mask's own white balance is made with too,
         // so the preview and a local cannot read one white two ways.
         // The matrix to a resolved white reads no temperature; the
@@ -922,12 +966,20 @@ fn global_white(st: &mut State, panel: WhiteKey) -> Option<greycard_core::TempTi
         let own = picture_own(st)?;
         return greycard_edit::white::picture_light(&panel_white(panel, true), own);
     }
-    let (as_shot, temperature, tint) = panel;
-    if !as_shot {
-        return Some(greycard_core::TempTint {
-            cct: temperature as f64,
-            duv: tint as f64,
-        });
+    let (kind, temperature, tint) = panel;
+    match kind {
+        WhiteKind::Custom => {
+            return Some(greycard_core::TempTint {
+                cct: temperature as f64,
+                duv: tint as f64,
+            });
+        }
+        WhiteKind::FilmReference => {
+            if let Some(tt) = crate::panel::film::reference_white(&st.develop.edit.film) {
+                return Some(tt);
+            }
+        }
+        WhiteKind::AsShot => {}
     }
     let profile = white_profile(st)?;
     let (frame, _) = st.develop.frame.as_ref()?;
@@ -965,8 +1017,7 @@ pub(crate) fn panel_local_white(app: &App) -> LocalWhite {
 /// The panel's global white as the temperature and tint a mask's
 /// offset is from.
 fn panel_global(st: &mut State, app: &App) -> Option<greycard_core::TempTint> {
-    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
-    global_white(st, key)
+    global_white(st, panel_white_key(app))
 }
 
 /// A mask's sliders at the global's white: its temperature and tint
@@ -976,8 +1027,7 @@ fn at_global(st: &mut State, app: &App) -> Option<(f32, f32)> {
     if app.get_local_wb_relative() {
         return Some((0.0, 0.0));
     }
-    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
-    global_temp_tint(st, key)
+    global_temp_tint(st, panel_white_key(app))
         .map(|(temperature, tint)| (temperature.clamp(2000.0, 12000.0), tint.clamp(-0.05, 0.05)))
 }
 
@@ -1038,16 +1088,16 @@ pub(crate) fn slider_reset(panel: (f32, f32), home: (f32, f32), which: &str) -> 
 
 /// The panel's global white balance. On a `picture` the sliders are an
 /// offset from its own white, mired and Duv, and none is As shot.
-pub(crate) fn panel_white((as_shot, temperature, tint): WhiteKey, picture: bool) -> WhiteBalance {
-    if as_shot {
-        WhiteBalance::AsShot
-    } else if picture {
-        WhiteBalance::offset_of(temperature as f64, tint as f64)
-    } else {
-        WhiteBalance::Custom {
+pub(crate) fn panel_white((kind, temperature, tint): WhiteKey, picture: bool) -> WhiteBalance {
+    match kind {
+        WhiteKind::AsShot => WhiteBalance::AsShot,
+        WhiteKind::FilmReference if !picture => WhiteBalance::FilmReference,
+        WhiteKind::FilmReference => WhiteBalance::AsShot,
+        WhiteKind::Custom if picture => WhiteBalance::offset_of(temperature as f64, tint as f64),
+        WhiteKind::Custom => WhiteBalance::Custom {
             temperature: temperature as f64,
             tint: tint as f64,
-        }
+        },
     }
 }
 
@@ -1126,7 +1176,13 @@ pub(crate) fn picture_own(st: &State) -> Option<greycard_core::TempTint> {
 fn as_shot_switched(st: &mut State, app: &App) {
     let key = st.current.and_then(|c| st.key_of(c));
     if app.get_as_shot() {
-        st.develop.before_as_shot = key.map(|k| (k, (app.get_temperature(), app.get_tint())));
+        let was_film_ref = app.get_film_reference();
+        app.set_film_reference(false);
+        st.develop.before_as_shot = if was_film_ref {
+            None
+        } else {
+            key.map(|k| (k, (app.get_temperature(), app.get_tint())))
+        };
         if let Some((temperature, tint)) = st.develop.as_shot_white {
             app.set_temperature(temperature);
             app.set_tint(tint);
@@ -1136,6 +1192,28 @@ fn as_shot_switched(st: &mut State, app: &App) {
     {
         app.set_temperature(temperature);
         app.set_tint(tint);
+    }
+}
+
+/// Film reference's switch: on, As shot turns off and the sliders show
+/// the active film stock's taking light; off, back to As shot so
+/// flipping the switch compares the two directly (dragging a slider
+/// turns Film reference off into Custom instead).
+fn film_reference_switched(st: &mut State, app: &App) {
+    forget_before_as_shot(st);
+    if app.get_film_reference() {
+        app.set_as_shot(false);
+        let film = crate::panel::film::read(app, &st.develop.edit.film);
+        if let Some(tt) = crate::panel::film::reference_white(&film) {
+            app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
+            app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
+        }
+    } else {
+        app.set_as_shot(true);
+        if let Some((temperature, tint)) = st.develop.as_shot_white {
+            app.set_temperature(temperature);
+            app.set_tint(tint);
+        }
     }
 }
 
@@ -1195,6 +1273,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             app.invoke_develop_changed();
         });
     }
+    // Film reference switched on the panel: on, uses the active film
+    // stock's taking light; off, returns to As shot.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_film_reference_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if app.get_picture_open() || white_refused(&state.borrow(), &app) {
+                return;
+            }
+            film_reference_switched(&mut state.borrow_mut(), &app);
+            app.invoke_develop_changed();
+        });
+    }
     // A preset from Auto's menu: the sliders at the light it names
     // and As shot off, in one change, so it is one step, as Auto's is.
     // A raw's only: a picture's sliders are an offset from its own
@@ -1213,6 +1306,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 return;
             };
             app.set_as_shot(false);
+            app.set_film_reference(false);
             app.set_temperature(temperature);
             app.set_tint(tint);
             app.invoke_stop_placing();
@@ -1240,6 +1334,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             let Some((temperature, tint)) = slider_reset(panel, camera, which.as_str()) else {
                 return;
             };
+            app.set_film_reference(false);
             app.set_temperature(temperature);
             app.set_tint(tint);
             app.invoke_develop_changed();

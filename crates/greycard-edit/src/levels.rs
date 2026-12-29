@@ -77,6 +77,10 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
 
+/// The level of film reference white balance (`WhiteBalance::FilmReference`):
+/// a named number, settled at landing.
+pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 43;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -351,6 +355,14 @@ pub const LEVELS: &[Level] = &[
                     .iter()
                     .any(|a| a.look.grading.harmony.is_some())
         },
+    },
+    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
+    // A build before it reads the unknown mode as As shot and would drop it on
+    // a write.
+    Level {
+        level: FILM_REFERENCE_WHITE_LEVEL,
+        name: "WhiteBalance::FilmReference",
+        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
     },
 ];
 

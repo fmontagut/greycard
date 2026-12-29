@@ -1632,18 +1632,23 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     // on a raw), shown as As shot, is left as it was while As shot is
     // on, so opening such a frame writes nothing.
     let picture = app.get_picture_open();
+    edit.film = crate::panel::film::read(app, &base.film);
     let foreign = matches!(
         (picture, &base.white_balance),
-        (true, WhiteBalance::Custom { .. }) | (false, WhiteBalance::Offset { .. })
+        (
+            true,
+            WhiteBalance::Custom { .. } | WhiteBalance::FilmReference
+        ) | (false, WhiteBalance::Offset { .. })
     );
-    edit.white_balance = if foreign && app.get_as_shot() {
-        base.white_balance.clone()
-    } else {
-        panel_white(
-            (app.get_as_shot(), app.get_temperature(), app.get_tint()),
-            picture,
-        )
-    };
+    let dormant_film_ref = !picture
+        && base.white_balance == WhiteBalance::FilmReference
+        && crate::panel::film::reference_white(&base.film).is_none();
+    edit.white_balance =
+        if (foreign || dormant_film_ref) && app.get_as_shot() && !app.get_film_reference() {
+            base.white_balance.clone()
+        } else {
+            panel_white(crate::panel::color::panel_white_key(app), picture)
+        };
     edit.noise.enabled = app.get_noise_enabled();
     edit.noise.profiled = app.get_denoise();
     edit.noise.strength = app.get_denoise_strength();
@@ -1700,7 +1705,6 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     };
     edit.effects = read_effects(app, &base.effects);
     edit.lens_blur = read_lens_blur(app, &base.lens_blur);
-    edit.film = crate::panel::film::read(app, &base.film);
     edit.output_sharpen = greycard_edit::OutputSharpen {
         enabled: app.get_output_sharpen_enabled(),
         amount: app.get_output_sharpen_amount(),
@@ -1791,7 +1795,10 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
     // white balance of its own), an offset on a raw (a hand edit).
     let foreign = matches!(
         (picture, &edit.white_balance),
-        (true, WhiteBalance::Custom { .. }) | (false, WhiteBalance::Offset { .. })
+        (
+            true,
+            WhiteBalance::Custom { .. } | WhiteBalance::FilmReference
+        ) | (false, WhiteBalance::Offset { .. })
     );
     if foreign {
         said_foreign_white(st, &edit.white_balance);
@@ -1799,17 +1806,16 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
     // A picture's As shot is the offset of none, known before its decode.
     let camera = st.develop.as_shot_white.or(picture.then_some((0.0, 0.0)));
     match edit.white_balance {
-        _ if foreign => {
-            app.set_as_shot(true);
-            if let Some((temperature, tint)) = camera {
-                app.set_temperature(temperature);
-                app.set_tint(tint);
+        WhiteBalance::FilmReference if !foreign => {
+            if let Some(tt) = crate::panel::film::reference_white(&edit.film) {
+                app.set_as_shot(false);
+                app.set_film_reference(true);
+                app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
+                app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
+                return;
             }
-        }
-        // The sliders show the camera's white under As shot, once the
-        // decode has read it; until then they wait for it.
-        WhiteBalance::AsShot => {
             app.set_as_shot(true);
+            app.set_film_reference(false);
             if let Some((temperature, tint)) = camera {
                 app.set_temperature(temperature);
                 app.set_tint(tint);
@@ -1820,10 +1826,21 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
         | WhiteBalance::Offset {
             mired: temperature,
             tint,
-        } => {
+        } if !foreign => {
             app.set_as_shot(false);
+            app.set_film_reference(false);
             app.set_temperature(temperature as f32);
             app.set_tint(tint as f32);
+        }
+        // The sliders show the camera's white under As shot (or a
+        // foreign white shown as As shot), once the decode has read it.
+        _ => {
+            app.set_as_shot(true);
+            app.set_film_reference(false);
+            if let Some((temperature, tint)) = camera {
+                app.set_temperature(temperature);
+                app.set_tint(tint);
+            }
         }
     }
 }
@@ -2444,6 +2461,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 || st.develop.edit.film.paper != was.film.paper
             {
                 crate::panel::film::show_stocks(&app, &st.develop.edit.film);
+            }
+            // Film switched or stock changed while Film reference white
+            // balance is set: update the sliders and toggle at once.
+            if st.develop.edit.white_balance == WhiteBalance::FilmReference
+                && (st.develop.edit.film.enabled != was.film.enabled
+                    || st.develop.edit.film.negative != was.film.negative
+                    || st.develop.edit.film.paper != was.film.paper)
+            {
+                show_white(&st, &st.develop.edit, &app);
             }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());

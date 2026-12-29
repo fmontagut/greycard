@@ -42,6 +42,8 @@ component WhitePicker inherits PanelButton {
 
 export component WhiteBalanceSection inherits Section {
     in-out property <bool> as-shot;
+    in-out property <bool> film-reference;
+    in property <bool> film-reference-available: false;
     in-out property <bool> collapsed-wb;
     in-out property <string> picking;
     callback pick-started(string);
@@ -82,6 +84,9 @@ export component WhiteBalanceSection inherits Section {
     callback develop-changed();
     // As shot switched: on, the sliders go back to the camera's white.
     callback as-shot-toggled();
+    // Film reference switched: on, the sliders go to the active film
+    // stock's taking light; off, back to As shot.
+    callback film-reference-toggled();
     // A double-click on Temperature or Tint ("temperature", "tint"):
     // that slider alone back to the camera's value, or on a mask's to
     // the global's white, or with Follow global on to no offset.
@@ -214,6 +219,14 @@ export component WhiteBalanceSection inherits Section {
             toggled => { root.as-shot-toggled(); }
         }
     }
+    if !root.local && root.film-reference-available: film-reference-toggle := Toggle {
+        // White balance: use the active film stock's taking light
+        label: @tr("Film reference");
+        switch-at-end: true;
+        enabled: !root.monochrome;
+        checked <=> root.film-reference;
+        toggled => { root.film-reference-toggled(); }
+    }
     if root.local && !root.picture: follow-global-toggle := Toggle {
         // White balance in a mask: take the picture's own
         label: @tr("Follow global");
@@ -243,7 +256,10 @@ export component WhiteBalanceSection inherits Section {
             ? (root.shown-mired >= 0 ? "+" : "") + root.shown-mired + " mired"
             : round(root.temperature) + " K";
         changed(v) => {
-            if (!root.local) { root.as-shot = false; }
+            if (!root.local) {
+                root.as-shot = false;
+                root.film-reference = false;
+            }
             root.develop-changed();
         }
         owner-resets: true;
@@ -264,7 +280,10 @@ export component WhiteBalanceSection inherits Section {
             : root.shown-tint == 0 ? "+0.000"
             : (root.shown-tint > 0 ? "+" : "") + root.shown-tint;
         changed(v) => {
-            if (!root.local) { root.as-shot = false; }
+            if (!root.local) {
+                root.as-shot = false;
+                root.film-reference = false;
+            }
             root.develop-changed();
         }
         owner-resets: true;
