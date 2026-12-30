@@ -77,10 +77,6 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// at landing.
 pub const FILM_FORMAT_LEVEL: u32 = 45;
 
-/// The level of film reference white balance (`WhiteBalance::FilmReference`):
-/// a named number, settled at landing.
-pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 46;
-
 /// The level of an anamorphic desqueeze: a named number, settled at
 /// landing.
 pub const DESQUEEZE_LEVEL: u32 = 47;
@@ -88,6 +84,15 @@ pub const DESQUEEZE_LEVEL: u32 = 47;
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
+
+/// The file level of the creator's phone and address and of the data
+/// mining, in the same credit ([`FILE_LEVELS`]): a named number, settled
+/// at landing.
+pub const CONTACT_LEVEL: u32 = 46;
+
+/// The level of film reference white balance (`WhiteBalance::FilmReference`):
+/// a named number, settled at landing.
+pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 48;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -373,14 +378,6 @@ pub const LEVELS: &[Level] = &[
         name: "film.format",
         holds: |e| e.film.format != crate::FilmFormat::Mm35,
     },
-    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
-    // A build before it reads the unknown mode as As shot and would drop it on
-    // a write.
-    Level {
-        level: FILM_REFERENCE_WHITE_LEVEL,
-        name: "WhiteBalance::FilmReference",
-        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
-    },
     // 2026-12-29: an anamorphic lens's squeeze undone. An earlier build
     // shows the frame squeezed, its crop at another shape, and would
     // drop the field.
@@ -388,6 +385,14 @@ pub const LEVELS: &[Level] = &[
         level: DESQUEEZE_LEVEL,
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
+    },
+    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
+    // A build before it reads the unknown mode as As shot and would drop it on
+    // a write.
+    Level {
+        level: FILM_REFERENCE_WHITE_LEVEL,
+        name: "WhiteBalance::FilmReference",
+        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
     },
 ];
 
@@ -447,6 +452,14 @@ pub const FILE_LEVELS: &[FileLevel] = &[
         level: CREDIT_LEVEL,
         name: "meta credit",
         holds: |s| !s.meta.credit.is_empty() || !s.meta_at.credit.is_unset(),
+    },
+    // 2026-12-29: the creator's phone and address, and whether the frame
+    // may be used for data mining, in the same credit. A build at 45
+    // reads the credit without them and would drop them on its next save.
+    FileLevel {
+        level: CONTACT_LEVEL,
+        name: "meta credit contact",
+        holds: |s| s.meta.credit.holds_contact_level(),
     },
 ];
 
@@ -697,7 +710,7 @@ mod tests {
     #[test]
     fn a_film_reference_white_holds_its_level() {
         use crate::WhiteBalance;
-        assert_eq!(FILM_REFERENCE_WHITE_LEVEL, 46);
+        assert_eq!(FILM_REFERENCE_WHITE_LEVEL, 48);
         for enabled in [true, false] {
             let mut edit = Edit::default();
             edit.film.enabled = enabled;
@@ -968,6 +981,29 @@ mod tests {
         s.meta_at.credit.at = 5;
         assert_eq!(file_floor(&s), CREDIT_LEVEL);
         const { assert!(KNOWN >= CREDIT_LEVEL, "this build knows the level") };
+    }
+
+    /// Each of the creator's phone, their address, and the data mining
+    /// holds a level of its own; the rest of the credit does not hold it.
+    #[test]
+    fn a_contact_or_data_mining_holds_its_file_level() {
+        let sets: [fn(&mut crate::meta::Credit) -> &mut String; 7] = [
+            |c| &mut c.phone,
+            |c| &mut c.address,
+            |c| &mut c.contact_city,
+            |c| &mut c.contact_region,
+            |c| &mut c.contact_postcode,
+            |c| &mut c.contact_country,
+            |c| &mut c.data_mining,
+        ];
+        for (i, field) in sets.into_iter().enumerate() {
+            let mut s = Sidecar::default();
+            s.meta.credit.email = "a@example.com".into();
+            assert_eq!(file_floor(&s), CREDIT_LEVEL, "{i}");
+            *field(&mut s.meta.credit) = "A".into();
+            assert_eq!(file_floor(&s), CONTACT_LEVEL, "{i}");
+        }
+        const { assert!(KNOWN >= CONTACT_LEVEL, "this build knows the level") };
     }
 
     /// An edit whose crop may pass the picture's edge holds level 18,
