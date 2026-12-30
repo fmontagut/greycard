@@ -78,9 +78,9 @@ pub enum Place {
     Gpu,
 }
 
-/// Whether a base walked at `places` ran any of its in-memory device
-/// stages ([`Stage::in_memory_on_device`]: the CA, the demosaic, the
-/// profiled denoise, the lens) on the device, which a base keeps
+/// Whether a base walked at `places` ran any of its in-memory device stages (the CA, the demosaic,
+/// the profiled denoise, the lens, and the defringe: [`Stage::in_memory_on_device`] less the lens
+/// blur and the film, which stand past the base) on the device, which a base keeps
 /// (`FrameKept::on_gpu`) for the samples' log and the tests to say.
 pub fn base_on_device(steps: &Steps, places: &[Place]) -> bool {
     steps.steps.iter().zip(places).any(|(s, p)| {
@@ -91,19 +91,15 @@ pub fn base_on_device(steps: &Steps, places: &[Place]) -> bool {
     })
 }
 
-/// Where each step of `steps` runs for `purpose`, with a device `lent`
-/// or not. Every walk with a device runs there the stages that work a
-/// picture in memory and hand it back (the CA, the demosaic, the
-/// profiled denoise, the lens, and the defringe:
-/// [`Stage::in_memory_on_device`]): the viewport, the prefetch,
-/// and the export, so a base one makes is the base the others would,
-/// and the editor's export and the command line's are one picture on
-/// one machine. The viewport and the export also run there the Detail
-/// section, the dehaze, and the sharpen ([`Stage::device`]): the
-/// viewport's run ends at its half-float texture and its shader, the
-/// export's in full floats read back for the CPU's finish. The reduced
-/// pictures, the models' pictures, and a merge's frames are all the
-/// CPU's.
+/// Where each step of `steps` runs for `purpose`, with a device `lent` or not. Every walk with a
+/// device runs there the stages that work a picture in memory and hand it back (the CA, the
+/// demosaic, the profiled denoise, the lens, the defringe, the lens blur, and the film:
+/// [`Stage::in_memory_on_device`]): the viewport, the prefetch, and the export, so a base one makes
+/// is the base the others would, and the editor's export and the command line's are one picture on
+/// one machine. The viewport and the export also run there the Detail section, the dehaze, the
+/// effects, and the sharpen ([`Stage::device`]): the viewport's run ends at its half-float texture
+/// and its shader, the export's in full floats read back for the CPU's finish. The reduced
+/// pictures, the models' pictures, and a merge's frames are all the CPU's.
 pub fn plan(steps: &Steps, purpose: &Purpose, lent: bool) -> Vec<Place> {
     let shader = lent
         && matches!(
@@ -1092,9 +1088,9 @@ fn align(kept: &[Step], steps: &[Step]) -> Option<(usize, Vec<Option<usize>>)> {
 /// as [`Kept::resume`] finds a point, its steps the start of the walk's
 /// picture and its places allowed, or as [`Kept::turned`] turns a base
 /// or a pair made at another turn. What a point holds (a picture on
-/// the device, a retouch's unmade fills) is not weighed: an answer of
-/// yes where the point would not serve only lets a walk go on as it
-/// would have.
+/// the device, a retouch's unmade fills, the masks' bands) is not
+/// weighed: an answer of yes where the point would not serve only lets
+/// a walk go on as it would have.
 pub(crate) fn would_resume(
     kept: &[Step],
     places: &[Place],
@@ -1184,7 +1180,7 @@ impl Kept {
             .enumerate()
             .filter_map(|(i, p)| {
                 let (at, map) = align(&p.steps, &steps.steps)?;
-                let serves = Self::point_serves(p, steps, plan, at, &map)
+                let serves = self.point_serves(p, steps, plan, at, &map)
                     && (!p.rested
                         || learned_of(&p.steps)
                             .is_some_and(|model| models.denoises_by(model) == p.by))
@@ -1311,8 +1307,11 @@ impl Kept {
     /// Whether point `p`, whose steps make the start of `steps`' picture
     /// up to `at` ([`align`], `map`), serves a walk under `plan`: its
     /// places allowed, and a picture on the device only for a walk that
-    /// goes on there. A retouch's unmade fills are [`Kept::resume`]'s.
+    /// goes on there. Nor one past the masks' bands without them: they are
+    /// made beside the walk, and one that stopped before they landed kept
+    /// none. A retouch's unmade fills are [`Kept::resume`]'s.
     fn point_serves(
+        &self,
         p: &Point,
         steps: &Steps,
         plan: &[Place],
@@ -1330,6 +1329,27 @@ impl Kept {
             && (!matches!(p.buf, KeptBuf::Device(_))
                 || (plan.get(next) == Some(&Place::Gpu)
                     && !matches!(steps.steps.get(next), Some(Step::Op(Stage::Finish(_))))))
+            && (p.taps.planes.is_some()
+                || !matches!(self.tapped_planes(&steps.steps[..at]), Some(None)))
+    }
+
+    /// The masks' bands kept here that the tap in `steps` would make: none
+    /// inside where they are not kept, and none at all without a tap.
+    fn tapped_planes(&self, steps: &[Step]) -> Option<Option<Arc<DetailPlanes>>> {
+        steps.iter().enumerate().find_map(|(t, s)| match s {
+            Step::Tap(Tap::Planes {
+                wants,
+                haze_after,
+                level_scale,
+                ..
+            }) => Some(
+                self.planes
+                    .as_ref()
+                    .filter(|k| k.serves(&steps[..t], wants, *haze_after, *level_scale))
+                    .map(|k| k.planes.clone()),
+            ),
+            _ => None,
+        })
     }
 
     /// Whether point `p` is a base or a pair that [`Kept::turned`] turns
@@ -1770,7 +1790,7 @@ impl Kept {
     pub fn starts_past(&self, steps: &Steps, plan: &[Place], at: usize) -> bool {
         self.points.iter().any(|p| {
             align(&p.steps, &steps.steps).is_some_and(|(past, map)| {
-                past > at && Self::point_serves(p, steps, plan, past, &map)
+                past > at && self.point_serves(p, steps, plan, past, &map)
             }) || (p.steps.len() > at && Self::turns_to(p, steps, plan))
         })
     }
@@ -2525,22 +2545,7 @@ fn start(
         // after its keeps are put: a point kept there holds none, and the
         // walk resumed from it does not pass their tap again.
         if taps.planes.is_none() {
-            taps.planes = steps.steps[..at]
-                .iter()
-                .enumerate()
-                .find_map(|(t, s)| match s {
-                    Step::Tap(Tap::Planes {
-                        wants,
-                        haze_after,
-                        level_scale,
-                        ..
-                    }) => kept
-                        .planes
-                        .as_ref()
-                        .filter(|k| k.serves(&steps.steps[..t], wants, *haze_after, *level_scale))
-                        .map(|k| k.planes.clone()),
-                    _ => None,
-                });
+            taps.planes = kept.tapped_planes(&steps.steps[..at]).flatten();
         }
         let settings = settings_of(steps);
         return Ok((
@@ -3035,6 +3040,12 @@ fn attempt(
                     });
                 }
                 ran?;
+                // Kept by their steps, which are the same whether or not
+                // a fill was made: of the picture before this one.
+                if matches!(stage, Stage::Retouch(..)) {
+                    kept.planes = None;
+                    kept.mask_picture = None;
+                }
                 // A step with a part run on the device is the device's,
                 // so a point it keeps serves only a plan that puts it
                 // there.

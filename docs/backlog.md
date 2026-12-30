@@ -115,6 +115,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       whether to turn the wheels to the scope, the scope to the wheels,
       or leave both, is not decided; the owner is used to the wheels as
       they are, as Lightroom's are (issue 1109)
+- [ ] The sliders fitted to one photo's own camera JPEG, embedded or
+      beside the raw, from the Look section, with no look file made
+      (issue 1227, 2026-12-30)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -217,6 +220,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       with a process bump and a trial of its own for Profiled; whether
       the camera or the decoder makes the clumps is not known (issue
       1199, one frame)
+- [ ] A DNG's forward matrices left unused while its ProfileHueSatMap is
+      not read, so an Adobe-converted DNG is not faded: the pair is
+      meant for the tables after it, and we apply the matrices without
+      them (issue 1229, 2026-12-30; read from the code, no sample yet)
 
 ### Masks, fill, and models
 
@@ -552,6 +559,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The brush Size sliders (Heal, Clone, and the mask brushes)
       logarithmic, so small sizes get more of the travel (issue 54,
       2026-12-28)
+- [ ] Sensor dust found and shown as circles on the picture, a
+      Sensitivity slider choosing how many, then healed in one history
+      step; the detection first, then the interface (issue 1178,
+      2026-12-30; yzukerman builds it)
 
 ### Library, sidecars, culling, and search
 
@@ -647,7 +658,7 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the copyright for every export are §652 and §658). The fields
       asked for and not yet in (the caption and the location are, and
       the creator, rights, usage terms, and contact since §1096):
-      headline and the creator's address; and by a second
+      headline (the creator's address since §1142); and by a second
       tester the model's name and age, and the model and property
       releases (2026-11-15). Open: the whole IPTC Photo Metadata
       Standard, or a chosen set
@@ -942,10 +953,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       own, beside the quick Export menu and on the same preset tree;
       chaminaud's concept, opengeek's sketch (PR 908, 2026-12-29)
 - [ ] The IPTC fields of a frame's XMP that greycard does not know,
-      carried into its exports: data mining (`plus:DataMining`) first,
-      the contact's address and phone, headline, credit line, source,
-      job title, and instructions; named one by one, or passed through
-      as they are (issue 1182, 2026-12-29)
+      carried into its exports: headline, credit line, source, job
+      title, and instructions; named one by one, or passed through as
+      they are (data mining and the contact's address and phone since
+      §1142; issue 1182, 2026-12-29)
 - [ ] The Event Name and the Digital Source Type of a frame's XMP
       carried into its exports, with the other IPTC fields (issue 1182,
       2026-12-30)
@@ -993,6 +1004,12 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the full one is made, by itself and with no setting, so stepping
       through large raws on a slow machine is not a wait at each (issue
       1175, asked as a lock on the preview's resolution)
+- [ ] After the masks' light moves before the film (PR 1011): a held
+      Exposure drag with a mask's light on makes the lit picture anew
+      each move and loses the scene kept on the card, so keep the lit
+      picture between moves; and with a Luminance or Color mask, each
+      look slider moved while a film-off dropper is out asks for one
+      extra develop (found reviewing PR 1011, 2026-12-30)
 
 ### Platforms, packaging, and code health
 
@@ -1064,12 +1081,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] On a Mac, the folder chooser's button named for what it does: Move
       to folder shows the system's Open, and rfd has no way to set it
       (issue 932)
-- [ ] CI: a Mac job GitHub finds no runner for is rerun by a second
-      workflow that only calls the API, up to three attempts, telling a
-      refusal from a newer push's cancel; and a release skips the Mac
-      tests its branch already passed. 75 of 929 Mac jobs were refused
-      in the 30 days to 2026-12-24; held by the owner, and our own Mac
-      for release and master jobs is the other option
+- [ ] A release skips the Mac tests its branch already passed; and our
+      own Mac for release and master jobs, if re-runs (PR 1202, §1152)
+      are not enough (issue 1201)
 - [ ] The log tells of a window that stops answering for over a second,
       from a thread of its own, and times the GPU's setup, the sharpen's
       and dehaze's first builds, and any save step over 100 ms on the
@@ -1383,6 +1397,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       not run); a held fill still shows no words, since fills have no
       jobs row; with the strip hidden, previews made ahead in the Loupe
       follow the last rows shown, not the current frame
+- [ ] Shortcut schemes: ready-made sets close to other editors', saved,
+      exported, and imported from Settings > Keys (issue 1228,
+      2026-12-30)
 
 ## Leftovers
 
@@ -3191,6 +3208,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       frame's denoise ahead of time does not run on shared memory; the
       models' peaks are one RTX 5070 Ti's, with no margin for Core ML or
       integrated GPUs, and want measuring on a Mac
+- [ ] The trash in batches on macOS (§1149), what is left: never run on
+      a Mac, so time 1, 10, and 30 frames on an external drive, and if
+      Finder's time is by the file a batch of 32 can pass the two-minute
+      Apple event limit and the status would name frames that then go:
+      shrink the batch or size it by the last call's time; the archive's
+      Remove rejects still goes one entry at a time (issue 1221)
 
 ### Platforms, packaging, and code health
 
@@ -3666,3 +3689,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] §1141 was never run on Windows or a Mac, nor against a real full
       disk, power cut, or read-only folder; a link under a shipped
       preset's name is replaced when its drive is only unplugged
+- [ ] The newer build's stand-in sidecar in ten test files is a level
+      typed by hand, so every new level breaks them (twice on
+      2026-12-30): take it from `levels::KNOWN + 1`, as
+      `sidecar/floors_tests.rs` does
