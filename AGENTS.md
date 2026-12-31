@@ -45,6 +45,13 @@ working for. For anyone else:
   checked against those.
 - New or changed UI text follows `docs/ui-words.md` and passes
   `python3 scripts/ui-words-check.py`. Diagnostics go to the log, not the UI.
+- A change to product code gets an independent review before it is
+  called finished: a fresh agent, or a person, who did not write it,
+  given the diff and the task but not your conclusions. What the
+  reviewer finds goes back to the author, and the fixes go back to the
+  reviewer; it is done when both are satisfied, not after one pass. Say
+  in the pull request that it was done and what it found. Changes to
+  tests or docs alone need none.
 
 ## Docs
 - On anyone else's pull request, the maintainer does the numbering, index,

@@ -566,25 +566,6 @@ pub(crate) fn landed_under_panel(st: &mut State, f: impl Fn(&mut Edit)) {
     }
 }
 
-/// What the Quick Brushes of the panel's edit are set to, kept with
-/// their masks in the frame's current state and in the steps still owed:
-/// for a mask about to be deleted, which the next save no longer has to
-/// keep them with, so an Undo brings it back as it was last set. No step,
-/// and nothing written: the delete's save does that.
-pub(crate) fn keep_brush_settings(st: &mut State) {
-    let live = st.develop.edit.clone();
-    landed_under_panel(st, |e| {
-        e.take_brush_settings(&live);
-    });
-    if st.culling.cull.is_none()
-        && let Some(c) = st.current
-        && crate::rows::panel_is_frames(st, c)
-        && let Some(mut line) = st.line_mut(c)
-    {
-        line.keep_brush_settings(&live);
-    }
-}
-
 /// Where a frame's line stands: the frame, the id of its current
 /// state, how many states it has and which is current.
 type Spot = (usize, Option<String>, usize, usize);
@@ -1530,8 +1511,8 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         if !name.trim().is_empty() {
             a.name = name.trim().to_string();
         }
-        let which = app.get_component().max(0) as usize;
-        if let Some(c) = a.mask.components.get_mut(which) {
+        let which = crate::panel::mask::chosen_row(app, &a.mask);
+        if let Some(c) = which.and_then(|which| a.mask.components.get_mut(which)) {
             match &mut c.shape {
                 Shape::Radial { feather, .. } => {
                     *feather = app.get_mask_feather().clamp(0.0, 1.0);

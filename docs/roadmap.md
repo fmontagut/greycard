@@ -100,12 +100,11 @@ What we mean to build, in no order within a theme.
 - [ ] A switch on the Camera section for a DCP's look table, so an
       old edit can take it without choosing another profile and back;
       new words (§639)
-- [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices, the tone curve, and the GainMap
-      in OpcodeList3 (§639, §962); a Pixel 9's own render stays 9 to
-      13 ΔE00 from its preview without it (§808). An Oppo's linear
-      DNG, likely a gain table with no tone curve as a Galaxy's is
-      (§839), wants checking on a file (issue 222)
+- [ ] An Oppo's linear DNG, likely a gain table with no tone curve as
+      a Galaxy's is (§839), wants checking on a file (issue 222); a
+      DNG's own hue map and look table now go on with its own render
+      (§1163), and a Pixel 9's distance from its preview, 9 to 13 ΔE00
+      before (§808), wants measuring again
 - [ ] A toned monochrome look (sepia, a split tone) passing a
       saturated color's part outside sRGB with its color, as a grey
       look did: told by its output varying little at one luminance;
@@ -154,13 +153,6 @@ What we mean to build, in no order within a theme.
       a 2x2-binned mosaic and bringing it back removed over 90% in a
       trial; the other way is weights trained on correlated noise.
       The profiled denoise copes better meanwhile (issue 278)
-- [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
-      RGB where the learned tier wants a mosaic, so a picture could
-      have it, luma and chroma both; the section says "raw only"
-      today (§602, 2026-11-07; wanted 2026-11-14; issue 446). A
-      picture carries
-      no noise model, so one is measured from its own flat areas,
-      after the camera's tone curve and its own smoothing
 - [ ] Learned highlight reconstruction (§719): a small model trained
       on unclipped frames clipped by the benchmark (§677), 0.063 there
       against opposed's 0.093 with no channel left. Built, and hidden

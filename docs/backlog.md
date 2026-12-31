@@ -18,8 +18,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       Classic Neg set at DR100 refused at 0.0052 against the 0.005
       limit) when the current fit should fall by none; waits on more
       Classic Neg sets from testers (PR 715, 2026-12-18)
-- [ ] 'System' follows the monitor the window is on, for two monitors
-      with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
       Tone, and Cross Processing keep their settings in a layout we
       do not read; a Vivid and a Retro frame at the camera's
@@ -94,9 +92,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       barely changes and Acros + R does (GFX 50R), so a shifted one
       keeps its own group; the Ye and G filters and Monochrome are
       untested (PR 959)
-- [ ] The list of groups in Fit this camera's look takes the height the
-      window has spare, not 200 px, with the buttons always in view
-      (issue 1111)
 - [ ] Camera Landscape on a Canon 60D gives a blue fringe that no
       other profile does and Defringe does not change; measure on the
       reporter's raw (issue 1072, 2026-12-28)
@@ -223,7 +218,24 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A DNG's forward matrices left unused while its ProfileHueSatMap is
       not read, so an Adobe-converted DNG is not faded: the pair is
       meant for the tables after it, and we apply the matrices without
-      them (issue 1229, 2026-12-30; read from the code, no sample yet)
+      them (issue 1229, 2026-12-30; read from the code, no sample yet);
+      the way picked is to read the map for these DNGs too, after PR
+      1245, not to drop the matrices
+- [ ] The Panasonic FZ1000 II under its North American name,
+      DC-FZ1000M2: a second name for DC-FZ10002 in rawler's camera list,
+      sent upstream (issue 1244)
+- [ ] An iPhone's or iPad's Adobe lens profiles listed for a body
+      lensfun lacks, matched by the lens name, which starts with the
+      body's model, as the profile's own model says only "iPhone"
+      (discussion 1172)
+- [ ] An Adobe lens profile's AlternateLensNames read, and matched to
+      the lens name in the file (discussion 1172)
+- [ ] An Adobe lens profile applied by itself to a raw that lensfun does
+      not know and that carries no correction of its own (discussion
+      1172)
+- [ ] A DNG's DefaultScale read, so a frame desqueezed by another app
+      starts with its desqueeze (§1130; a tester's three S5 II X files
+      by email, 2026-12-30; being built)
 
 ### Masks, fill, and models
 
@@ -330,8 +342,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The mask types as equal tiles, icon over label, in three groups
       (Draw, Detect, Range) with Fill frame below and a button for
       Quick Brush; hidden labels matter less, since after PR 1105 the
-      tiles show only on a photo with no masks; after PR 1105
-      (issue 1119, 2026-12-28)
+      tiles show only on a photo with no masks (issue 1119,
+      2026-12-28)
 - [ ] Facial skin, then Eyes and Eyebrows, looked for on each face up
       close as Iris and Lips are, so a group photo's faces leave out
       eyes, brows, and lips (issue 1143)
@@ -346,6 +358,12 @@ Requests nobody has agreed to yet. A line here is not a promise.
       brush: a stroke covers only what is like the spot under its
       center, so a branch or a beak is painted without spilling over
       (issue 1165)
+- [ ] People: 'neck', 'beard', 'mustache', and 'headwear' added to the
+      hosted phrase table, without a download of the whole model again;
+      then Facial skin ending at the jaw, and Beard, Body skin, and Hat
+      as masks (issue 1240)
+- [ ] People's menu regrouped as Skin, Head, and Clothing, with clearer
+      names, after Alan's look (issue 1240)
 
 ### Develop tools and film
 
@@ -802,10 +820,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       program wrote, and an older firmware each add a row. Group rows
       whose names differ only in case, spacing, or a leading maker's
       name; never merge on a guess
-- [ ] Names sorted with runs of digits read as numbers and capitals
-      ignored, in every order's ties too, so frame 2 comes before 10;
-      one comparison for the index and the lists in memory, which the
-      roots' name order can share (issue 1110)
+- [ ] The roots' name order shares the names' comparison, numbers as
+      numbers and capitals ignored (§1154, issue 1110)
 - [ ] Thumbnails for video clips, made by greycard itself, after
       the plain tile (discussion 924, 2026-12-28)
 - [ ] The Import menu's To as one list, the roots and then Choose...,
@@ -814,10 +830,16 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Rebuild index button, in the notice when the index will not open
       and in Settings > Library: keeps the waiting archive writes and
       the sidecars owed to moved frames, sets a damaged file aside as
-      .broken; after PR 1161 (issue 1197)
+      .broken (issue 1197)
 - [ ] The setting that has a rating key clear on a second press (§1140)
       covering the pick and reject keys too, over a selection only when
       every frame has that flag (issue 1188, 2026-12-30)
+- [ ] A Shuffle entry in the Sort menu: a random order that holds
+      through filters and restarts until Shuffle is picked again (issue
+      1241)
+- [ ] A stack made from a collection's view when the selected frames are
+      in one folder; a stack across folders stays out (asked on Discord,
+      2026-12-30; being built)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -960,6 +982,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Event Name and the Digital Source Type of a frame's XMP
       carried into its exports, with the other IPTC fields (issue 1182,
       2026-12-30)
+- [ ] A Custom choice for an export's Metadata: groups to keep or leave
+      out (camera and lens, exposure, date, location, serial numbers,
+      creator and copyright, title and keywords), kept in the export
+      preset; covers the location alone (discussion 1236)
 
 ### Speed and memory
 
@@ -1123,6 +1149,20 @@ Requests nobody has agreed to yet. A line here is not a promise.
       not show, and Exposure changed nothing, until another frame was
       opened and this one opened again; not reproduced by the reporter,
       no log yet (an email, 2026-12-29); waits on their log
+- [ ] The index's old schema steps cut at a floor, schema 26: libraries
+      from before 0.14 are read again, not stepped up; about 245 product
+      and 1,420 test lines, little ongoing work saved; after the Rebuild
+      index work (issue 1197) carries owed sidecars over, with a real
+      schema 18 test file and a changelog line (a contributor's ask;
+      versioning measure, 2026-12-31)
+- [ ] Reader versions in the index (§1162): not tried on a real
+      library, on real raws, on Windows or a Mac, or with two builds
+      open on one index at once; an older build already open can clear
+      the marks with its old reader (2026-12-30)
+- [ ] Edit format versions 1 to 3 never shipped: their upgrade code,
+      about 280 lines, can go once the owner's sidecars are checked for
+      them; the index history comment of 258 lines can shrink any time
+      (versioning measure, 2026-12-31)
 
 ### The interface
 
@@ -1263,9 +1303,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Choose a color grading wheel without enlarging it or moving
       its point: the name chooses, the icon beside it enlarges
       (discussion 166)
-- [ ] A clearer name for the Lens section's From the file, which
-      reads as the raw's own corrections (issue 189). The owner's
-      wording
 - [ ] The actions searchable by name, to run one without hunting
       through the window, with or beside the Mac's menu bar (issue 647)
 - [ ] A text label under each icon on the left and right strips
@@ -1351,10 +1388,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Until the second window is decided, tethering and the Print
       module add nothing to the viewport's draw closure and read no
       zoom straight from the app (research, 2026-12-25)
-- [ ] 'System' following the window's monitor is apart from the
-      second window and small; on Wayland, check first that the
-      compositor does not convert our converted picture again
-      (issue 53; research, 2026-12-25)
 - [ ] Develop's right column back at its top when another photo opens,
       as an option, or each photo's own place in it kept (issue 987)
 - [ ] The rating keys (0 to 5) and the label keys (6 to 9) rebindable in
@@ -1400,6 +1433,15 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Shortcut schemes: ready-made sets close to other editors', saved,
       exported, and imported from Settings > Keys (issue 1228,
       2026-12-30)
+- [ ] The merges under one Merge entry in the frame's right-click menu,
+      as Frame > Merge has them in the menu bar (PR 1174, Alan)
+- [ ] An optional header bar on Linux and Windows: our own window
+      decorations with the top bar, and maybe the menu, in the title
+      bar, as on a Mac (discussion 818; the owner said yes there,
+      2026-12-30)
+- [ ] The filmstrip placed at the side of the window as well as the
+      bottom, and tabs in the left panel as on the right (discussion
+      1128)
 
 ## Leftovers
 
@@ -1516,6 +1558,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       Flash's row there is unknown; reduced-size CR2s keep the fixed
       six; a pick on a raw that never decodes waits forever; the fuzz
       target compiled, not run; not tried by hand in the window
+- [ ] On a Mac, a monitor picked in MONITOR and plugged in after the
+      start may keep the fallback's color tag: `layer_space::prepare`
+      does not see that the list of monitors was read again; found by
+      reading PR 1233, not seen, accepted for now by the owner
+      (2026-12-30)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1757,6 +1804,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       issue 984 takes the white from red alone); rare, and Temp and Tint
       mend it. Kept previews of such frames on a library a master build
       already opened are remade only when the edit changes
+- [ ] Colored rims around bright stars: Defringe takes only part of them
+      (PR 1203)
 
 ### Masks, fill, and models
 
@@ -2032,6 +2081,19 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       processes that used the models often crash as they exit after
       their tests pass, old builds included (card runs of PRs 1203 to
       1206, 2026-12-30)
+- [ ] Fill: on shared memory a Fast or Best fill is never refused,
+      however short: the check before it counts its pictures, not the
+      remove's 5.8 to 6.5 GiB, so a 16 GB laptop with an Iris Xe can
+      still be killed when the row is pressed. Refuse it, or make it at
+      512, where the system cannot give its peak even with all let go
+      (issue 1237, §1041, §1111)
+- [ ] The Masks list after PR 1105 (§1159): a painted Quick Brush picked
+      up from its shape's row or pin turns the red overlay on, from its
+      menu it stays off; removing a shape selects the one above and
+      brings the brush up if that is a Brush; after undoing a shape's
+      removal a Brush row can be selected with the brush down; no test
+      steps frames with the brush in hand; keyboard focus in the list,
+      and the guide's "Show mask" wording
 
 ### Develop tools and film
 
@@ -2259,8 +2321,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       share; the hand-off to the event loop and real mounts on macOS
       and Windows are untested
 - [ ] A focus bracket's run (§910) is still split by a picture of
-      another name beside a shot, and by a camera HEIF or TIFF of
-      the same name: only the same-name JPEG is passed over
+      another name beside a shot, and by a camera HEIF of the same
+      name: the same-name JPEG, TIFF, and PNG are passed over (PR 1217)
 - [ ] On a slow share the list's read still reads sidecars for
       files with no row, with no time limit, and waits on the disk
       before the index's rows show: rows first, the disk after
@@ -2605,10 +2667,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Once a damaged list of the library's folders is replaced by a
       saved one with only some folders put back, a prune protects only
       those
-- [ ] The library's migration history in `lib.rs` has no entry for
-      schema 41, the step that adds how the camera was set (PR 918);
-      and no test takes a library at 40 through both that step and
-      the next, PR 921's (one is kept with the archived merge trial)
 - [ ] The Info card's size on Camera JPEG in the Loupe and Compare:
       it is left out there and shown on Developed, so the panel jumps
       by a line (issue 595)
@@ -2706,6 +2764,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       the real path from the writer through the event loop to the window
 - [ ] Two roots of one name told apart in ROOTS by where each is, as
       Import's To does (PR 1212)
+- [ ] An index too old to step up is rebuilt, but the rebuild keeps the
+      old `versions` table without `edit_marks`, so row queries would
+      fail; no released index reaches this path today, and it must be
+      fixed before any floor is set (versioning measure, 2026-12-31)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -2802,6 +2864,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       slow share or a 5,000-frame selection, a read hung on a dead share
       cannot be stopped (the item stays Merge to HDR), and for about 150
       ms after a selection change the menu bar can show the old count
+- [ ] The merges' own Lanczos warps may leave dark dots beside stars, as
+      the lens step did; not looked at (PR 1203)
 
 ### Export and interop with other apps
 
@@ -3280,8 +3344,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       `write_file`, culling's unreject, the batch save, sync, the
       export's record, and a detached save at a move (§720). The
       unreject passes no turn
-- [ ] `sheet-open()` defined from `sheets-up`, one list in place of
-      two; the every-sheet focus test made cheaper, 45 s today (§664)
+- [ ] The every-sheet focus test made cheaper, 45 s today (§664)
 - [ ] The CPU-only ONNX Runtime's download cut from 139 MB to the
       one library: the NuGet package's entries fetched by range, which
       wants a second path through the store's resume and budget (§778)
@@ -3381,8 +3444,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       so a lost landing passes them all: one shared helper, and one test
       through a real event loop for a save, a delete, and a move (test
       audit, 2026-12-22)
-- [ ] Tests for a full disk, a read-only destination, and an export
-      folder that goes mid-set: the old file whole, nothing partial
+- [ ] Tests for a full disk and an export folder that goes mid-set: the old file whole, nothing partial
       left, and the reason said (test audit, 2026-12-22)
 - [ ] Tests for a failed save tried again at the close, a hung save
       beside work in another folder, and Forget missing on a drive never
@@ -3689,7 +3751,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] §1141 was never run on Windows or a Mac, nor against a real full
       disk, power cut, or read-only folder; a link under a shipped
       preset's name is replaced when its drive is only unplugged
-- [ ] The newer build's stand-in sidecar in ten test files is a level
-      typed by hand, so every new level breaks them (twice on
-      2026-12-30): take it from `levels::KNOWN + 1`, as
-      `sidecar/floors_tests.rs` does
+- [ ] The output sharpen's GPU test fails on an M1 Pro at a zero amount
+      ('no amount, no change'), seen twice by a contributor; run it on
+      the owner's Mac (PR 679, 2026-12-30)

@@ -1,4 +1,4 @@
-# A TIFF is probed from its directories (2026-12-29)
+# §1153. A TIFF is probed from its directories (2026-12-29)
 
 The index read a TIFF whole twice, for its EXIF and again for its size
 and orientation, since its directories can be anywhere in it. Over a

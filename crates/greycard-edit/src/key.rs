@@ -115,18 +115,25 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// merge's exposed scale, by the engine's recipes (0x8019 and 0x801a),
 /// as at 8: the Detail section is past the masks' tap. 18: the Bayer
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
-/// edge under a Light section off, and a Heal along the slope around
-/// it, by the engine's recipes (0x8023 and 0x8024; 0x801b to 0x8022 as
-/// each came), as at 7: the CA is before the masks' tap, and the finish
-/// is past it; and a picture file's grey profile, by
-/// `picture-decode-1`; and a Panasonic's as-shot blue taken from red, by
-/// the engine's recipes as they stood, none of them released.
+/// edge under a Light section off, a Heal along the slope around it, and
+/// the lens's and the straighten's resample held to the pixels round
+/// it, by the engine's recipes (0x8025 and 0x8026; 0x801b to 0x8024 as
+/// each came), as at 7: the CA and the lens are before the masks' tap,
+/// and the finish is past it; and a picture file's grey profile, by
+/// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
+/// and a Panasonic's as-shot blue taken from red, by the engine's
+/// recipes as they stood; and a DNG's own hue map and look table, by
+/// `dng-decode-4`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
 /// engine's recipes stay where they were for these, as its test knows.
-pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[(4, "dng-decode-2"), (10, "dng-decode-3")];
+pub const PROCESS_BY_DNG_DECODE: &[(u32, &str)] = &[
+    (4, "dng-decode-2"),
+    (10, "dng-decode-3"),
+    (18, "dng-decode-4"),
+];
 
 /// The processes re-keyed by [`greycard_core::decode::SONY_DECODE`],
 /// as [`PROCESS_BY_DNG_DECODE`] by the DNG decode's.
