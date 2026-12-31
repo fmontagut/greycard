@@ -22,11 +22,9 @@ In `stages()`, `WhiteBalance::FilmReference` resolves to `WhitePoint::TempTint(t
 
 ## UI behavior
 
-To start opt-in and keep the change small, **Film reference** appears as a switch below **As shot** in the Color panel's White Balance section whenever Film is on and known on a raw, and no Negative converts:
+In the Develop tab's White Balance section, the **As shot** toggle, **Film reference** toggle, and **Auto** preset chevron are replaced by a single white balance dropdown beside plain **Auto** and **Neutral** buttons:
 
-- Switching **Film reference** on turns **As shot** off and shows the active stock's Temperature and Tint on the sliders.
-- Switching **Film reference** off returns to **As shot** so flipping the switch compares the two directly.
-- Dragging Temperature or Tint (or using Auto, Neutral, or a preset) turns **Film reference** off and switches to `Custom`, starting from the stock's light when dragging a slider.
-- Turning Film off, or a Negative's conversion on, falls back visually to **As shot** while preserving `WhiteBalance::FilmReference` in the edit, which comes back with Film on and the conversion off if the white balance was not changed. The masks' own white balances are then taken from the scan's As shot white, as the export takes them.
-
-Keeping `WhiteBalance::FilmReference` as a first-class mode in `greycard-edit` and `greycard-engine` means any future White Balance menu refactor can expose it as a single entry without changing the engine or sidecar format.
+- **Menu entries (raw):** **As shot** (default), **Film reference**, a separator, and the six presets (**Daylight**, **Cloudy**, **Shade**, **Tungsten**, **Fluorescent**, **Flash**). On non-raw pictures, only **As shot** is offered.
+- **Film reference discoverability and hint:** **Film reference** stays visible in the menu even before Film is enabled, disabled with a context-specific muted hint (**Film is off**, **Negative is on**, **No film data**, or **Film unavailable**). When Film is on and known, it enables with the active film stock's display name as its hint, updating live when the stock changes.
+- **Display labels:** The dropdown button shows the active mode (**As shot**, **Film reference**, or the matched preset name). Clicking **Auto** displays **Auto** (ephemeral UI state; no edit schema change). Dragging a slider or using **Neutral** switches to **Custom**, unless the sliders match **As shot**, in which case the edit snaps to `WhiteBalance::AsShot` and displays **As shot**.
+- **Dormant `FilmReference`:** Turning Film off, or turning Negative conversion on, falls back visually to **As shot** while preserving `WhiteBalance::FilmReference` in the edit, restoring **Film reference** automatically when Film is re-enabled (and Negative is off) unless the user explicitly selects **As shot** or another white balance while Film is off. The masks' own white balances are taken from the scan's As shot white, as the export takes them.

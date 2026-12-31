@@ -227,8 +227,7 @@ fn film_reference_white_balance_reset_hides_when_film_is_off() {
 
     app.set_film_enabled(true);
     app.invoke_develop_changed();
-    app.set_film_reference(true);
-    app.invoke_film_reference_toggled();
+    app.invoke_wb_mode_selected("film_reference".into());
     save(&app, &state);
     assert!(live(&app, "white-balance"));
 

@@ -1237,69 +1237,94 @@ pub(crate) fn picture_own(st: &State) -> Option<greycard_core::TempTint> {
         .map(|(own, _)| own)
 }
 
-/// As shot's switch, the panel already showing where it went: on, the
-/// sliders' custom white remembered for the open frame and the camera's
-/// put on them; off, the remembered white given back, if it is this
-/// frame's. A raw's camera white is a kelvin and Duv, a picture's the
-/// offset of none; the rule is one.
-fn as_shot_switched(st: &mut State, app: &App) {
-    let key = st.current.and_then(|c| st.key_of(c));
-    if app.get_as_shot() {
-        let was_film_ref = app.get_film_reference();
-        app.set_film_reference(false);
-        st.develop.before_as_shot = if was_film_ref {
-            None
-        } else {
-            key.map(|k| (k, (app.get_temperature(), app.get_tint())))
-        };
-        if let Some((temperature, tint)) = st.develop.as_shot_white {
-            app.set_temperature(temperature);
-            app.set_tint(tint);
-        }
-    } else if let Some((owner, (temperature, tint))) = st.develop.before_as_shot.take()
-        && key.as_ref() == Some(&owner)
-    {
-        app.set_temperature(temperature);
-        app.set_tint(tint);
-    }
+/// Set the white balance menu's active mode key and keep the legacy
+/// `as-shot` and `film-reference` panel properties aligned with it.
+pub(crate) fn set_wb_panel_mode(app: &App, mode: &str) {
+    app.set_wb_mode(mode.into());
+    app.set_as_shot(mode == "as_shot");
+    app.set_film_reference(mode == "film_reference");
 }
 
-/// Film reference's switch: on, As shot turns off and the sliders show
-/// the active film stock's taking light; off, back to As shot so
-/// flipping the switch compares the two directly (dragging a slider
-/// turns Film reference off into Custom instead).
-fn film_reference_switched(st: &mut State, app: &App) {
-    forget_before_as_shot(st);
-    if app.get_film_reference() {
-        app.set_as_shot(false);
-        let edit = Edit {
-            film: crate::panel::film::read(app, &st.develop.edit.film),
-            ..st.develop.edit.clone()
-        };
-        if let Some(tt) = crate::panel::film::reference_white(&edit) {
-            app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
-            app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
-        }
+/// Whether `(temperature, tint)` matches the open frame's As shot white
+/// at the sliders' displayed precision (`round(K)` and `round(duv * 1000)`
+/// on a raw, or `0 mired` and `0.000` on a picture).
+pub(crate) fn matches_as_shot(st: &State, temperature: f32, tint: f32, picture: bool) -> bool {
+    if picture {
+        temperature.round() == 0.0 && (tint * 1000.0).round() == 0.0
+    } else if let Some((cam_t, cam_d)) = st.develop.as_shot_white {
+        temperature.round() == cam_t.round() && (tint * 1000.0).round() == (cam_d * 1000.0).round()
     } else {
-        app.set_as_shot(true);
-        if let Some((temperature, tint)) = st.develop.as_shot_white {
-            app.set_temperature(temperature);
-            app.set_tint(tint);
-        }
+        false
     }
 }
 
-/// The white As shot replaced, forgotten: the white was set some other
-/// way (a slider, Auto, the Neutral dropper, an undo or redo, a reset, a
-/// preset, a paste or a sync), so switching As shot off has nothing to
-/// give back. Another frame opened forgets it too.
-pub(crate) fn forget_before_as_shot(st: &mut State) {
-    st.develop.before_as_shot = None;
+/// The camera's maker-note gains for preset `key`, if the open frame's
+/// decode has landed and carries them.
+fn camera_preset_gains(st: &State, key: &str) -> Option<[f64; 3]> {
+    st.develop.frame.as_ref().and_then(|(frame, _)| {
+        let whites = &frame.shot.camera_whites;
+        match key {
+            "Daylight" => whites.daylight,
+            "Cloudy" => whites.cloudy,
+            "Shade" => whites.shade,
+            "Tungsten" => whites.tungsten,
+            "Fluorescent" => whites.fluorescent,
+            "Flash" => whites.flash,
+            _ => None,
+        }
+    })
 }
 
-/// The white balance presets on Auto's menu, in its order, for a camera
-/// whose file carries none of its own ([`camera_preset`]): the key the
-/// menu passes back (its English words; the menu shows them
+/// The edit's camera profile if already in hand, without triggering a
+/// background read.
+fn cached_profile(st: &State) -> Option<&CameraProfile> {
+    let choice = st.develop.edit.camera.profile.name();
+    st.develop
+        .white_profile
+        .as_ref()
+        .filter(|(had, _)| had == choice)
+        .map(|(_, p)| p)
+        .or_else(|| {
+            choice
+                .is_empty()
+                .then(|| st.develop.frame.as_ref().map(|(_, p)| p.as_ref()))
+                .flatten()
+        })
+}
+
+/// Which preset in [`WHITE_PRESETS`] matches `(temperature, tint)` on
+/// the open raw, if any, within slider precision. Uses the camera's own
+/// maker-note light where available and resolved, else the fixed table.
+pub(crate) fn matching_preset(
+    st: &State,
+    temperature: f32,
+    tint: f32,
+    picture: bool,
+) -> Option<&'static str> {
+    if picture {
+        return None;
+    }
+    let profile = st.develop.as_shot_white.and_then(|_| cached_profile(st));
+    WHITE_PRESETS
+        .iter()
+        .find_map(|&(key, fallback_t, fallback_d)| {
+            let (pt, pd) = profile
+                .and_then(|p| {
+                    let gains = camera_preset_gains(st, key)?;
+                    let light = greycard_core::color::temp_tint_of_gains(p, gains).ok()?;
+                    Some((
+                        (light.cct as f32).clamp(2000.0, 12000.0),
+                        (light.duv as f32).clamp(-0.05, 0.05),
+                    ))
+                })
+                .unwrap_or((fallback_t, fallback_d));
+            ((temperature - pt).abs() <= 0.5 && (tint - pd).abs() <= 0.0005).then_some(key)
+        })
+}
+
+/// The white balance presets in the white balance menu, in its order,
+/// for a camera whose file carries none of its own ([`camera_preset`]):
+/// the key the menu passes back (its English words; the menu shows them
 /// translated) and the light it names in the global sliders' own
 /// terms, kelvin and Duv, the scale As shot reads a camera's gains
 /// into. The daylights are the CIE D-series at those temperatures,
@@ -1345,19 +1370,7 @@ fn camera_preset(st: &mut State, key: &str) -> Result<Option<(f32, f32)>, Neutra
             Ok(None)
         };
     }
-    let own = st.develop.frame.as_ref().and_then(|(frame, _)| {
-        let whites = &frame.shot.camera_whites;
-        match key {
-            "Daylight" => whites.daylight,
-            "Cloudy" => whites.cloudy,
-            "Shade" => whites.shade,
-            "Tungsten" => whites.tungsten,
-            "Fluorescent" => whites.fluorescent,
-            "Flash" => whites.flash,
-            _ => None,
-        }
-    });
-    let Some(gains) = own else {
+    let Some(gains) = camera_preset_gains(st, key) else {
         return Ok(None);
     };
     if !profile_in_hand(st) {
@@ -1378,79 +1391,89 @@ fn camera_preset(st: &mut State, key: &str) -> Result<Option<(f32, f32)>, Neutra
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
-    // As shot switched on the panel: on, the custom white it replaces
-    // is remembered and the sliders show the camera's white again; off,
-    // the remembered white comes back, or with none the sliders stay
-    // at the camera's. Either way the picture develops as a slider's
-    // move does, one step. Moving a slider turns it off on the panel's
-    // side, in the same change, so the move is one step, and gives
-    // nothing back (`forget_before_as_shot`).
+    // A choice from the white balance menu: As shot, Film reference,
+    // or one of the presets. One step of the history.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_as_shot_toggled(move || {
+        app.on_wb_mode_selected(move |key| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
             if white_refused(&state.borrow(), &app) {
                 return;
             }
-            as_shot_switched(&mut state.borrow_mut(), &app);
-            app.invoke_develop_changed();
-        });
-    }
-    // Film reference switched on the panel: on, uses the active film
-    // stock's taking light; off, returns to As shot.
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_film_reference_toggled(move || {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            if app.get_picture_open() || white_refused(&state.borrow(), &app) {
-                return;
-            }
-            film_reference_switched(&mut state.borrow_mut(), &app);
-            app.invoke_develop_changed();
-        });
-    }
-    // A preset from Auto's menu: the sliders at the light it names
-    // and As shot off, in one change, so it is one step, as Auto's is.
-    // A raw's only: a picture's sliders are an offset from its own
-    // white, which no preset's light is read against.
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_wb_preset(move |key| {
-            let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            if app.get_picture_open() || white_refused(&state.borrow(), &app) {
-                return;
-            }
-            let light = white_preset(&mut state.borrow_mut(), key.as_str());
-            let (temperature, tint) = match light {
-                Some(Ok(light)) => light,
-                Some(Err(miss)) => {
-                    app.set_status(miss.said(false).into());
-                    return;
+            let picture = app.get_picture_open();
+            match key.as_str() {
+                "as_shot" => {
+                    let mut st = state.borrow_mut();
+                    st.develop.wb_from_auto = None;
+                    st.develop.clear_dormant_film_ref = true;
+                    set_wb_panel_mode(&app, "as_shot");
+                    if let Some((temperature, tint)) =
+                        st.develop.as_shot_white.or(picture.then_some((0.0, 0.0)))
+                    {
+                        app.set_temperature(temperature);
+                        app.set_tint(tint);
+                    }
+                    drop(st);
+                    app.invoke_stop_placing();
+                    app.invoke_develop_changed();
                 }
-                None => {
-                    tracing::warn!("white balance: no preset {key:?}");
-                    return;
+                "film_reference" => {
+                    if picture {
+                        return;
+                    }
+                    let mut st = state.borrow_mut();
+                    let edit = Edit {
+                        film: crate::panel::film::read(&app, &st.develop.edit.film),
+                        ..st.develop.edit.clone()
+                    };
+                    let Some(tt) = crate::panel::film::reference_white(&edit) else {
+                        return;
+                    };
+                    st.develop.wb_from_auto = None;
+                    st.develop.clear_dormant_film_ref = false;
+                    set_wb_panel_mode(&app, "film_reference");
+                    app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
+                    app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
+                    drop(st);
+                    app.invoke_stop_placing();
+                    app.invoke_develop_changed();
                 }
-            };
-            app.set_as_shot(false);
-            app.set_film_reference(false);
-            app.set_temperature(temperature);
-            app.set_tint(tint);
-            app.invoke_stop_placing();
-            app.invoke_develop_changed();
+                preset_key => {
+                    if picture {
+                        return;
+                    }
+                    let light = white_preset(&mut state.borrow_mut(), preset_key);
+                    let (temperature, tint) = match light {
+                        Some(Ok(light)) => light,
+                        Some(Err(miss)) => {
+                            app.set_status(miss.said(false).into());
+                            return;
+                        }
+                        None => {
+                            tracing::warn!("white balance: no preset {preset_key:?}");
+                            return;
+                        }
+                    };
+                    {
+                        let mut st = state.borrow_mut();
+                        st.develop.wb_from_auto = None;
+                        st.develop.clear_dormant_film_ref = false;
+                    }
+                    set_wb_panel_mode(&app, preset_key);
+                    app.set_temperature(temperature);
+                    app.set_tint(tint);
+                    app.invoke_stop_placing();
+                    app.invoke_develop_changed();
+                }
+            }
         });
     }
     // A double-click on Temperature or Tint: that slider alone back
-    // to the camera's value, the other left where it stands, and
-    // nothing else: As shot is left as it is, off after a move, even
-    // when both sliders then stand at the camera's values. Turning As
-    // shot on is what puts both back. One step, as a move is.
+    // to the camera's value, the other left where it stands. When both
+    // sliders then match the camera's white, snap back to As shot.
+    // One step, as a move is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_wb_slider_reset(move |which| {
@@ -1460,16 +1483,28 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             if white_refused(&state.borrow(), &app) {
                 return;
             }
-            let Some(camera) = state.borrow().develop.as_shot_white else {
+            let picture = app.get_picture_open();
+            let mut st = state.borrow_mut();
+            let Some(camera) = st.develop.as_shot_white.or(picture.then_some((0.0, 0.0))) else {
                 return;
             };
             let panel = (app.get_temperature(), app.get_tint());
             let Some((temperature, tint)) = slider_reset(panel, camera, which.as_str()) else {
                 return;
             };
-            app.set_film_reference(false);
-            app.set_temperature(temperature);
-            app.set_tint(tint);
+            st.develop.wb_from_auto = None;
+            if matches_as_shot(&st, temperature, tint, picture) {
+                st.develop.clear_dormant_film_ref = true;
+                set_wb_panel_mode(&app, "as_shot");
+                app.set_temperature(camera.0);
+                app.set_tint(camera.1);
+            } else {
+                let mode = matching_preset(&st, temperature, tint, picture).unwrap_or("custom");
+                set_wb_panel_mode(&app, mode);
+                app.set_temperature(temperature);
+                app.set_tint(tint);
+            }
+            drop(st);
             app.invoke_develop_changed();
         });
     }

@@ -1793,14 +1793,12 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
     match edit.white_balance {
         WhiteBalance::FilmReference if !foreign => {
             if let Some(tt) = crate::panel::film::reference_white(edit) {
-                app.set_as_shot(false);
-                app.set_film_reference(true);
+                crate::panel::color::set_wb_panel_mode(app, "film_reference");
                 app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
                 app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
                 return;
             }
-            app.set_as_shot(true);
-            app.set_film_reference(false);
+            crate::panel::color::set_wb_panel_mode(app, "as_shot");
             if let Some((temperature, tint)) = camera {
                 app.set_temperature(temperature);
                 app.set_tint(tint);
@@ -1812,16 +1810,20 @@ pub(crate) fn show_white(st: &State, edit: &Edit, app: &App) {
             mired: temperature,
             tint,
         } if !foreign => {
-            app.set_as_shot(false);
-            app.set_film_reference(false);
-            app.set_temperature(temperature as f32);
-            app.set_tint(tint as f32);
+            let (t, d) = (temperature as f32, tint as f32);
+            let mode = if st.develop.wb_from_auto == Some((t, d)) {
+                "auto"
+            } else {
+                crate::panel::color::matching_preset(st, t, d, picture).unwrap_or("custom")
+            };
+            crate::panel::color::set_wb_panel_mode(app, mode);
+            app.set_temperature(t);
+            app.set_tint(d);
         }
         // The sliders show the camera's white under As shot (or a
         // foreign white shown as As shot), once the decode has read it.
         _ => {
-            app.set_as_shot(true);
-            app.set_film_reference(false);
+            crate::panel::color::set_wb_panel_mode(app, "as_shot");
             if let Some((temperature, tint)) = camera {
                 app.set_temperature(temperature);
                 app.set_tint(tint);
@@ -2397,12 +2399,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            // A custom white on the panel: As shot's switch, if it went
-            // off, has given back what it had; a slider, Auto, or the
-            // dropper chose a new one. Either way nothing is left to
-            // give back.
-            if !app.get_as_shot() {
-                crate::panel::color::forget_before_as_shot(&mut st);
+            let picture = crate::panel::color::open_is_picture(&st);
+            let clear_dormant = std::mem::take(&mut st.develop.clear_dormant_film_ref);
+            if app.get_wb_mode() != "auto"
+                || st
+                    .develop
+                    .wb_from_auto
+                    .is_some_and(|auto| auto != (app.get_temperature(), app.get_tint()))
+            {
+                st.develop.wb_from_auto = None;
             }
             // A develop control reached in culling is the way out of
             // it: the frame develops, with that control as set.
@@ -2420,7 +2425,37 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // again whether or not it changed it.
             let held = app.global::<crate::SliderHold>().get_held() && !st.develop.original.on;
             crate::panel::original::off(&mut st, &app, true);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let mut edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            if clear_dormant
+                && app.get_as_shot()
+                && !app.get_film_reference()
+                && st.develop.edit.white_balance == WhiteBalance::FilmReference
+            {
+                edit.white_balance = WhiteBalance::AsShot;
+            } else if !app.get_as_shot()
+                && !app.get_film_reference()
+                && st.develop.wb_from_auto.is_none()
+                && !crate::panel::color::WHITE_PRESETS
+                    .iter()
+                    .any(|(k, ..)| *k == app.get_wb_mode().as_str())
+                && edit.white_balance != st.develop.edit.white_balance
+            {
+                let (t, d) = (app.get_temperature(), app.get_tint());
+                if crate::panel::color::matches_as_shot(&st, t, d, picture) {
+                    crate::panel::color::set_wb_panel_mode(&app, "as_shot");
+                    if let Some((ct, cd)) =
+                        st.develop.as_shot_white.or(picture.then_some((0.0, 0.0)))
+                    {
+                        app.set_temperature(ct);
+                        app.set_tint(cd);
+                    }
+                    edit.white_balance = WhiteBalance::AsShot;
+                } else {
+                    let mode = crate::panel::color::matching_preset(&st, t, d, picture)
+                        .unwrap_or("custom");
+                    crate::panel::color::set_wb_panel_mode(&app, mode);
+                }
+            }
             let was = std::mem::replace(&mut st.develop.edit, edit);
             let shown = if only_the_white(&was, &st.develop.edit) {
                 Shown::Next

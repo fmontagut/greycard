@@ -3904,9 +3904,10 @@ fn moving_temperature_turns_as_shot_off_and_as_shot_puts_it_back() {
 
     // As shot back on: the camera's white on the sliders and on
     // the picture.
-    crate::testing::click_switch_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
+    app.invoke_wb_mode_selected("as_shot".into());
     wait();
     assert!(app.get_as_shot());
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
     assert_eq!(
         state.borrow().develop.edit.white_balance,
@@ -3961,20 +3962,19 @@ fn moving_temperature_turns_as_shot_off_and_as_shot_puts_it_back() {
         (as_shot.0, custom.1)
     );
     assert!(!app.get_as_shot());
+    assert_eq!(app.get_wb_mode(), "custom");
     assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
     double_click("WhiteBalanceSection::tint-slider");
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
-    assert!(!app.get_as_shot(), "both at the camera's, and still custom");
+    assert!(app.get_as_shot(), "both at the camera's snaps to As shot");
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!(
         state.borrow().develop.edit.white_balance,
-        WhiteBalance::Custom {
-            temperature: as_shot.0 as f64,
-            tint: as_shot.1 as f64,
-        }
+        WhiteBalance::AsShot
     );
     assert_eq!(state.borrow().sidecars[0].history.len(), steps + 2);
 
-    // As shot switched on from a custom pair: both sliders, and the
+    // As shot selected from a custom pair: both sliders, and the
     // picture, at the camera's.
     drag_slider(
         "WhiteBalanceSection::temperature-slider",
@@ -3992,7 +3992,7 @@ fn moving_temperature_turns_as_shot_off_and_as_shot_puts_it_back() {
     );
     assert!(!app.get_as_shot());
     assert_ne!(patch(&app), neutral);
-    crate::testing::click_switch_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
+    app.invoke_wb_mode_selected("as_shot".into());
     wait();
     assert!(app.get_as_shot());
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
@@ -4023,11 +4023,11 @@ fn film_reference_white_balance_toggles_and_follows_film() {
     app.invoke_develop_changed();
     assert!(!app.get_film_reference());
 
-    // Turn Film reference on: As shot turns off and sliders show the stock's light.
-    app.set_film_reference(true);
-    app.invoke_film_reference_toggled();
+    // Choose Film reference from the menu: As shot turns off and sliders show the stock's light.
+    app.invoke_wb_mode_selected("film_reference".into());
     assert!(app.get_film_reference());
     assert!(!app.get_as_shot());
+    assert_eq!(app.get_wb_mode(), "film_reference");
     assert_eq!(
         state.borrow().develop.edit.white_balance,
         greycard_edit::WhiteBalance::FilmReference
@@ -4040,6 +4040,7 @@ fn film_reference_white_balance_toggles_and_follows_film() {
     app.invoke_develop_changed();
     assert!(app.get_as_shot());
     assert!(!app.get_film_reference());
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
     assert_eq!(
         state.borrow().develop.edit.white_balance,
@@ -4051,12 +4052,23 @@ fn film_reference_white_balance_toggles_and_follows_film() {
     app.invoke_develop_changed();
     assert!(app.get_film_reference());
     assert!(!app.get_as_shot());
+    assert_eq!(app.get_wb_mode(), "film_reference");
 
-    // Turning Film reference off returns to As shot.
-    app.set_film_reference(false);
-    app.invoke_film_reference_toggled();
+    // Turn Film off, then explicitly choose As shot from the menu:
+    // re-enabling Film does NOT revert to Film reference.
+    app.set_film_enabled(false);
+    app.invoke_develop_changed();
+    assert_eq!(app.get_wb_mode(), "as_shot");
+    app.invoke_wb_mode_selected("as_shot".into());
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        greycard_edit::WhiteBalance::AsShot
+    );
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
     assert!(app.get_as_shot());
     assert!(!app.get_film_reference());
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!(
         state.borrow().develop.edit.white_balance,
         greycard_edit::WhiteBalance::AsShot
@@ -4177,15 +4189,26 @@ fn a_converting_negative_under_film_reference_previews_its_masks_as_exported() {
         }
     }
 
-    // The panel: As shot, no switch to name another, and the edit kept.
-    let switch = || {
+    // The panel: As shot, Film reference disabled in the menu, and the edit kept.
+    let film_ref_enabled = || {
+        use i_slint_backend_testing::ElementHandle;
         crate::testing::settle(&app);
-        crate::testing::count_id(&app, "WhiteBalanceSection::film-reference-toggle")
+        app.set_wb_presets_shown(true);
+        crate::testing::settle(&app);
+        let enabled = ElementHandle::find_by_element_type_name(&app, "PopItem")
+            .find(|e| e.accessible_id().as_deref() == Some("film_reference"))
+            .expect("Film reference menu item")
+            .accessible_enabled()
+            .unwrap_or(false);
+        crate::testing::press(&app, slint::platform::Key::Escape);
+        crate::testing::settle(&app);
+        enabled
     };
     let as_shot = (shot.cct as f32, shot.duv as f32);
     assert!(app.get_as_shot() && !app.get_film_reference());
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!((app.get_temperature(), app.get_tint()), as_shot);
-    assert_eq!(switch(), 0);
+    assert!(!film_ref_enabled());
     app.invoke_develop_changed();
     assert_eq!(
         state.borrow().develop.edit.white_balance,
@@ -4195,8 +4218,9 @@ fn a_converting_negative_under_film_reference_previews_its_masks_as_exported() {
     app.set_negative_enabled(false);
     app.invoke_develop_changed();
     assert!(app.get_film_reference() && !app.get_as_shot());
+    assert_eq!(app.get_wb_mode(), "film_reference");
     assert!((app.get_temperature() - light.cct as f32).abs() < 1.0);
-    assert_eq!(switch(), 1);
+    assert!(film_ref_enabled());
     app.set_negative_enabled(true);
     app.invoke_develop_changed();
     assert!(app.get_as_shot() && !app.get_film_reference());
@@ -4205,7 +4229,7 @@ fn a_converting_negative_under_film_reference_previews_its_masks_as_exported() {
     app.set_negative_film_type("slide".into());
     app.invoke_develop_changed();
     assert!(app.get_film_reference());
-    assert_eq!(switch(), 1);
+    assert!(film_ref_enabled());
 }
 
 /// The Auto button reads the whole picture and sets the white it
@@ -4326,16 +4350,11 @@ fn settle() {
     ));
 }
 
-/// As shot's switch flipped, as a click does it.
-fn switch_as_shot(app: &App, on: bool) {
-    app.set_as_shot(on);
-    app.invoke_as_shot_toggled();
-    settle();
-}
-
 /// A slider moved, as the section's `changed` does it.
 fn move_white(app: &App, temperature: f32, tint: f32) {
     app.set_as_shot(false);
+    app.set_film_reference(false);
+    app.set_wb_mode("custom".into());
     app.set_temperature(temperature);
     app.set_tint(tint);
     app.invoke_develop_changed();
@@ -4344,103 +4363,6 @@ fn move_white(app: &App, temperature: f32, tint: f32) {
 
 fn sliders(app: &App) -> (bool, f32, f32) {
     (app.get_as_shot(), app.get_temperature(), app.get_tint())
-}
-
-/// Discussion 59: As shot switched off gives back the custom white
-/// its switch replaced, one step each way; with none replaced (the
-/// frame opened at As shot) the sliders stay at the camera's.
-#[test]
-fn as_shot_off_gives_back_the_white_it_replaced() {
-    let app = window(1);
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    let camera = a_raw_up(&app, &state);
-    settle();
-    let steps = || state.borrow().sidecars[0].history.len();
-    let wb = || state.borrow().develop.edit.white_balance.clone();
-    let custom = |t: f32, d: f32| WhiteBalance::Custom {
-        temperature: t as f64,
-        tint: d as f64,
-    };
-
-    // Opened at As shot: nothing to give back.
-    let at = steps();
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), (false, camera.0, camera.1));
-    assert_eq!(wb(), custom(camera.0, camera.1));
-    assert_eq!(steps(), at + 1);
-
-    // A custom white, As shot on and off: the custom white again.
-    move_white(&app, 4000.0, 0.01);
-    let at = steps();
-    switch_as_shot(&app, true);
-    assert_eq!(sliders(&app), (true, camera.0, camera.1));
-    assert_eq!(wb(), WhiteBalance::AsShot);
-    assert_eq!(steps(), at + 1, "on is one step");
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), (false, 4000.0, 0.01));
-    assert_eq!(wb(), custom(4000.0, 0.01));
-    assert_eq!(steps(), at + 2, "off is one step");
-    assert!(state.borrow().develop.before_as_shot.is_none());
-    // Given back once: on and off again remembers it anew.
-    switch_as_shot(&app, true);
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), (false, 4000.0, 0.01));
-}
-
-/// Undo and redo across As shot's switch end on states that
-/// existed: the undo of "on" shows the custom white and forgets it,
-/// so the redo's As shot gives back nothing; the undo of the "off"
-/// that gave it back shows As shot, and an undo past that the
-/// custom white.
-#[test]
-fn as_shot_s_memory_and_the_history_agree() {
-    let app = window(1);
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    let camera = a_raw_up(&app, &state);
-    settle();
-    move_white(&app, 4000.0, 0.01);
-    let custom = (false, 4000.0, 0.01);
-    let shot = (true, camera.0, camera.1);
-
-    // On, off (given back), undo, undo, redo, redo.
-    switch_as_shot(&app, true);
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), custom);
-    app.invoke_undo();
-    assert_eq!(sliders(&app), shot);
-    app.invoke_undo();
-    assert_eq!(sliders(&app), custom);
-    app.invoke_redo();
-    assert_eq!(sliders(&app), shot);
-    app.invoke_redo();
-    assert_eq!(sliders(&app), custom);
-
-    // On, undo: the custom white, nothing remembered; redo: As
-    // shot, and off then leaves the camera's.
-    switch_as_shot(&app, true);
-    app.invoke_undo();
-    assert_eq!(sliders(&app), custom);
-    assert!(state.borrow().develop.before_as_shot.is_none());
-    app.invoke_redo();
-    assert_eq!(sliders(&app), shot);
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), (false, camera.0, camera.1));
-
-    // Undo that off, then on again from a custom white undone to:
-    // remembered once, given back once.
-    app.invoke_undo();
-    app.invoke_undo();
-    assert_eq!(sliders(&app), custom);
-    switch_as_shot(&app, true);
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), custom);
-    assert_eq!(
-        state.borrow().develop.edit.white_balance,
-        WhiteBalance::Custom {
-            temperature: 4000.0,
-            tint: 0.01_f32 as f64,
-        }
-    );
 }
 
 /// Issue 128: each preset sets both sliders to its light and As
@@ -4455,9 +4377,10 @@ fn a_white_balance_preset_sets_the_sliders_in_one_step() {
     let mut before = (true, camera.0, camera.1);
     for (key, temperature, tint) in crate::panel::color::WHITE_PRESETS {
         let at = steps();
-        app.invoke_wb_preset(key.into());
+        app.invoke_wb_mode_selected(key.into());
         settle();
         assert_eq!(sliders(&app), (false, temperature, tint), "{key}");
+        assert_eq!(app.get_wb_mode(), key, "{key} label");
         assert_eq!(
             state.borrow().develop.edit.white_balance,
             WhiteBalance::Custom {
@@ -4471,6 +4394,7 @@ fn a_white_balance_preset_sets_the_sliders_in_one_step() {
         assert_eq!(sliders(&app), before, "{key} undone");
         app.invoke_redo();
         assert_eq!(sliders(&app), (false, temperature, tint), "{key} redone");
+        assert_eq!(app.get_wb_mode(), key, "{key} redone label");
         before = sliders(&app);
     }
     // The six, in the menu's order.
@@ -4491,7 +4415,7 @@ fn a_white_balance_preset_sets_the_sliders_in_one_step() {
     );
     // A key that is no preset changes nothing.
     let at = steps();
-    app.invoke_wb_preset("Candle".into());
+    app.invoke_wb_mode_selected("Candle".into());
     settle();
     assert_eq!(sliders(&app), before);
     assert_eq!(steps(), at);
@@ -4507,7 +4431,7 @@ fn a_preset_is_the_cameras_own_where_its_file_carries_one() {
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
     a_raw_up(&app, &state);
-    app.invoke_wb_preset("Shade".into());
+    app.invoke_wb_mode_selected("Shade".into());
     settle();
     let fixed = sliders(&app);
     assert_eq!(fixed, (false, 7500.0, 0.003));
@@ -4528,7 +4452,7 @@ fn a_preset_is_the_cameras_own_where_its_file_carries_one() {
     for (key, gains) in [("Tungsten", tungsten), ("Shade", shade)] {
         let steps = || state.borrow().sidecars[0].history.len();
         let at = steps();
-        app.invoke_wb_preset(key.into());
+        app.invoke_wb_mode_selected(key.into());
         settle();
         assert_eq!(steps(), at + 1, "{key} is one step");
         let mut st = state.borrow_mut();
@@ -4554,7 +4478,7 @@ fn a_preset_is_the_cameras_own_where_its_file_carries_one() {
         // Picked again, it is the same light and no step.
         drop(st);
         let at = (steps(), sliders(&app));
-        app.invoke_wb_preset(key.into());
+        app.invoke_wb_mode_selected(key.into());
         settle();
         assert_eq!((steps(), sliders(&app)), at, "{key} twice");
     }
@@ -4563,7 +4487,7 @@ fn a_preset_is_the_cameras_own_where_its_file_carries_one() {
         ("Fluorescent", 3800.0, 0.007),
         ("Flash", 5500.0, 0.0),
     ] {
-        app.invoke_wb_preset(key.into());
+        app.invoke_wb_mode_selected(key.into());
         settle();
         assert_eq!(sliders(&app), (false, temperature, tint), "{key}");
     }
@@ -4588,20 +4512,21 @@ fn a_preset_waits_for_a_decode_that_may_carry_the_cameras() {
     settle();
     let before = sliders(&app);
     app.set_status("".into());
-    app.invoke_wb_preset("Tungsten".into());
+    app.invoke_wb_mode_selected("Tungsten".into());
     settle();
     assert_eq!(sliders(&app), before);
     assert!(!app.get_status().is_empty(), "it says it waits");
 
     app.invoke_select(1);
     state.borrow_mut().develop.as_shot_white = None;
-    app.invoke_wb_preset("Tungsten".into());
+    app.invoke_wb_mode_selected("Tungsten".into());
     settle();
     assert_eq!(sliders(&app), (false, 2850.0, 0.0));
 }
 
-/// Auto's chevron opens the presets on a raw, and a pick from the
-/// keys sets the white as a call does. A picture has no menu.
+/// The white balance dropdown opens As shot, Film reference, and the
+/// presets on a raw, and a pick from the keys sets the white as a call
+/// does. A picture offers As shot alone (no presets).
 #[test]
 fn autos_menu_holds_the_presets_on_a_raw_alone() {
     use slint::platform::Key;
@@ -4627,11 +4552,11 @@ fn autos_menu_holds_the_presets_on_a_raw_alone() {
     };
     assert_eq!(shown(&app), [0; 6], "no menu yet");
 
-    // Asked open, as the chevron opens it: the six, once each;
-    // the third from the keys is Shade.
+    // Asked open: As shot, disabled Film reference (skipped by keys),
+    // and the six presets; 4 Down presses reach Shade.
     app.set_wb_presets_shown(true);
     assert_eq!(shown(&app), [1; 6]);
-    for _ in 0..3 {
+    for _ in 0..4 {
         crate::testing::press(&app, Key::DownArrow);
     }
     crate::testing::press(&app, Key::Return);
@@ -4639,27 +4564,29 @@ fn autos_menu_holds_the_presets_on_a_raw_alone() {
     settle();
     assert_eq!(shown(&app), [0; 6], "the menu is away");
     assert_eq!(sliders(&app), (false, 7500.0, 0.003));
+    assert_eq!(app.get_wb_mode(), "Shade");
 
-    // A click on the chevron, at the right end of the section's
-    // Auto button (the Light section has an Auto too), opens it.
-    let auto = crate::testing::by_id(&app, "WhiteBalanceSection::auto-button");
+    // A click on the white balance dropdown opens it.
+    let menu = crate::testing::by_id(&app, "WhiteBalanceSection::wb-mode-button");
     crate::testing::click(
         &app,
-        auto.0.x + auto.1.width - 12.0,
-        auto.0.y + auto.1.height / 2.0,
+        menu.0.x + menu.1.width / 2.0,
+        menu.0.y + menu.1.height / 2.0,
     );
-    assert_eq!(shown(&app), [1; 6], "the chevron opens it");
+    assert_eq!(shown(&app), [1; 6], "the dropdown opens it");
     crate::testing::press(&app, Key::Escape);
     slint::platform::update_timers_and_animations();
     assert_eq!(shown(&app), [0; 6]);
 
-    // A picture: no chevron, no menu, and a preset asked for
+    // A picture: no presets in the menu, and a preset asked for
     // anyway changes nothing.
     app.set_picture_open(true);
     app.set_wb_presets_shown(true);
     assert_eq!(shown(&app), [0; 6]);
+    crate::testing::press(&app, Key::Escape);
+    slint::platform::update_timers_and_animations();
     let was = sliders(&app);
-    app.invoke_wb_preset("Tungsten".into());
+    app.invoke_wb_mode_selected("Tungsten".into());
     settle();
     assert_eq!(sliders(&app), was);
 }
@@ -4733,10 +4660,15 @@ fn each_white_balance_preset_has_its_icon_beside_it() {
         app.global::<crate::Theme>().set_name(theme.into());
         app.set_wb_presets_shown(true);
         let ink = inks(&app);
-        assert_eq!(ink.len(), 6, "{theme}: the presets' six");
+        assert_eq!(
+            ink.len(),
+            8,
+            "{theme}: As shot, Film reference, and six presets"
+        );
+        assert!(ink[0] >= 12, "{theme}: As shot checked, {ink:?}");
         assert!(
-            ink.iter().all(|&n| n >= 12),
-            "{theme}: an icon each, {ink:?}"
+            ink[2..].iter().all(|&n| n >= 12),
+            "{theme}: an icon on each preset, {ink:?}"
         );
         crate::testing::press(&app, slint::platform::Key::Escape);
         slint::platform::update_timers_and_animations();
@@ -4772,11 +4704,11 @@ fn the_presets_menu_hands_the_keys_back() {
     let counted = picks.clone();
     app.on_pick_pressed(move |_, _| counted.set(counted.get() + 1));
     let chevron = || {
-        let auto = crate::testing::by_id(&app, "WhiteBalanceSection::auto-button");
+        let menu = crate::testing::by_id(&app, "WhiteBalanceSection::wb-mode-button");
         crate::testing::click(
             &app,
-            auto.0.x + auto.1.width - 12.0,
-            auto.0.y + auto.1.height / 2.0,
+            menu.0.x + menu.1.width / 2.0,
+            menu.0.y + menu.1.height / 2.0,
         );
         // What every surface asks before taking a press: without
         // it the closing click below would be a click.
@@ -4799,9 +4731,10 @@ fn the_presets_menu_hands_the_keys_back() {
     assert_eq!(picks.get(), 0, "the closing click picked nothing");
     app.set_picking("".into());
 
-    // Daylight picked from the keys; then Return and Space press
-    // no Auto.
+    // Daylight picked from the keys (Down skips disabled Film reference
+    // after As shot); then Return and Space press no Auto.
     chevron();
+    crate::testing::press(&app, Key::DownArrow);
     crate::testing::press(&app, Key::DownArrow);
     crate::testing::press(&app, Key::Return);
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
@@ -4945,28 +4878,32 @@ fn the_masks_menus_hand_the_keys_back() {
     assert_eq!(kinds.borrow().len(), 1);
 }
 
-/// A new white chosen under As shot (a slider, Auto, the Neutral
-/// dropper) turns it off and forgets the white it replaced; so
-/// does another frame opened.
+/// The white balance dropdown shows Auto after Auto, Custom after
+/// Neutral or manual slider moves, snaps back to As shot when sliders
+/// match the camera's white, and clears the ephemeral Auto label on
+/// slider moves, undo, or switching frames.
 #[test]
-fn a_new_white_or_another_frame_forgets_what_as_shot_replaced() {
+fn white_balance_dropdown_tracks_auto_custom_and_as_shot_snap() {
     let app = window(2);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
     let camera = a_raw_up(&app, &state);
     settle();
-    let remembered = || state.borrow().develop.before_as_shot.is_some();
+    assert_eq!(app.get_wb_mode(), "as_shot");
 
-    // A slider.
+    // Manual slider move switches to Custom.
     move_white(&app, 4000.0, 0.01);
-    switch_as_shot(&app, true);
-    assert!(remembered());
-    move_white(&app, 7000.0, 0.01);
-    assert!(!remembered());
-    assert_eq!(sliders(&app), (false, 7000.0, 0.01));
+    assert_eq!(app.get_wb_mode(), "custom");
 
-    // Auto.
-    switch_as_shot(&app, true);
-    assert!(remembered());
+    // Moving sliders back to the camera's As shot white snaps to AsShot.
+    move_white(&app, camera.0.round(), (camera.1 * 1000.0).round() / 1000.0);
+    assert_eq!(app.get_wb_mode(), "as_shot");
+    assert!(app.get_as_shot());
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        WhiteBalance::AsShot
+    );
+
+    // Clicking Auto shows "auto" while it remains in force.
     let grid: Vec<[f32; 3]> = (0..2000)
         .map(|i| {
             let level = 0.05 + 0.5 * i as f32 / 2000.0;
@@ -4977,56 +4914,64 @@ fn a_new_white_or_another_frame_forgets_what_as_shot_replaced() {
     app.invoke_wb_auto();
     settle();
     assert!(!app.get_as_shot());
-    assert!(!remembered());
-    assert_ne!(app.get_temperature(), 7000.0);
+    assert_eq!(app.get_wb_mode(), "auto");
+    assert!(state.borrow().develop.wb_from_auto.is_some());
 
-    // The Neutral dropper.
-    move_white(&app, 4000.0, 0.01);
-    switch_as_shot(&app, true);
-    assert!(remembered());
+    // Undo and redo drop the ephemeral Auto label back to Custom.
+    app.invoke_undo();
+    assert_eq!(app.get_wb_mode(), "as_shot");
+    app.invoke_redo();
+    assert_eq!(app.get_wb_mode(), "custom");
+
+    // The Neutral dropper shows Custom.
     assert_eq!(
         white_from_neutral(state.borrow_mut(), &app, [0.3, 0.3, 0.2]),
         Ok(())
     );
     settle();
     assert!(!app.get_as_shot());
-    assert!(!remembered());
-    assert_ne!(sliders(&app), (false, 4000.0, 0.01));
+    assert_eq!(app.get_wb_mode(), "custom");
 
-    // Another frame.
-    move_white(&app, 4000.0, 0.01);
-    switch_as_shot(&app, true);
-    assert!(remembered());
+    // Switching frames clears ephemeral Auto state.
     app.invoke_select(1);
-    assert!(!remembered());
-    // Back on the first, nothing to give back.
-    app.invoke_select(0);
-    state.borrow_mut().develop.as_shot_white = Some(camera);
-    assert!(app.get_as_shot());
-    switch_as_shot(&app, false);
-    assert_ne!(sliders(&app), (false, 4000.0, 0.01));
+    assert!(state.borrow().develop.wb_from_auto.is_none());
 }
 
-/// A picture's As shot is the offset of none, and its switch gives
-/// back the offset it replaced as a raw's gives back a light.
+/// On a picture, As shot is the offset of none, moving sliders shows
+/// Custom, and returning both offsets to zero snaps back to As shot.
 #[test]
-fn a_pictures_as_shot_off_gives_back_its_offset() {
+fn a_pictures_white_balance_dropdown_snaps_to_as_shot_at_zero() {
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, picture_and_raw());
     a_picture_up(&app, &state);
     settle();
+    assert_eq!(app.get_wb_mode(), "as_shot");
+
     move_white(&app, 20.0, 0.005);
-    switch_as_shot(&app, true);
-    assert_eq!(sliders(&app), (true, 0.0, 0.0));
+    assert_eq!(app.get_wb_mode(), "custom");
+    assert_eq!(
+        state.borrow().develop.edit.white_balance,
+        WhiteBalance::offset_of(20.0, 0.005_f32 as f64)
+    );
+
+    // Moving offsets back to (0, 0) snaps to AsShot.
+    move_white(&app, 0.0, 0.0);
+    assert_eq!(app.get_wb_mode(), "as_shot");
+    assert!(app.get_as_shot());
     assert_eq!(
         state.borrow().develop.edit.white_balance,
         WhiteBalance::AsShot
     );
-    switch_as_shot(&app, false);
-    assert_eq!(sliders(&app), (false, 20.0, 0.005));
+
+    // Choosing As shot from the menu after a move returns to (0, 0).
+    move_white(&app, 20.0, 0.005);
+    app.invoke_wb_mode_selected("as_shot".into());
+    settle();
+    assert_eq!(sliders(&app), (true, 0.0, 0.0));
+    assert_eq!(app.get_wb_mode(), "as_shot");
     assert_eq!(
         state.borrow().develop.edit.white_balance,
-        WhiteBalance::offset_of(20.0, 0.005_f32 as f64)
+        WhiteBalance::AsShot
     );
 }
 
