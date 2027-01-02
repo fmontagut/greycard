@@ -107,6 +107,10 @@ pub(super) struct FrameKept {
     /// fill round's at its end, when it replaces it), on the shelf, and
     /// with the frame. None with no film acting.
     pub printed: Option<Arc<greycard_render::halves::Halves>>,
+    /// The converted positive working image from the last paperless
+    /// negative develop, so `Job::MaskPicture` (`picture_for`) builds
+    /// `MaskPicture` from the positive rather than pre-film `Keep::Base`.
+    pub paperless_positive: Option<Arc<WorkingImage>>,
     /// What is past the edge of the last develop's picture, to the reach
     /// it was asked for at (`Job::Edges`), or why it is left empty: a
     /// save's pictures show it. Let go as the next develop starts, on
@@ -172,6 +176,7 @@ impl FrameKept {
             mask_picture: None,
             developed_as: None,
             printed: None,
+            paperless_positive: None,
             edges: None,
             for_edges: None,
             left_out: Vec::new(),
@@ -198,12 +203,17 @@ impl FrameKept {
             guide: self.guide.clone(),
             planes: self.planes.clone(),
             on_gpu: self.on_gpu,
-            mask_picture: self.mask_picture.as_ref().map(|k| KeptMaskPicture {
-                patched: k.patched.clone(),
-                picture: k.picture.clone(),
-            }),
+            mask_picture: (!self.meta.source.is_paperless() && self.paperless_positive.is_none())
+                .then(|| {
+                    self.mask_picture.as_ref().map(|k| KeptMaskPicture {
+                        patched: k.patched.clone(),
+                        picture: k.picture.clone(),
+                    })
+                })
+                .flatten(),
             developed_as: None,
             printed: None,
+            paperless_positive: None,
             edges: None,
             for_edges: None,
             left_out: Vec::new(),
@@ -247,10 +257,15 @@ impl FrameKept {
             .as_ref()
             .and_then(|(_, made)| made.as_ref().ok())
             .map_or(0, |e| e.bytes());
+        let paperless = self
+            .paperless_positive
+            .as_ref()
+            .map_or(0, |p| std::mem::size_of_val(&p.data[..]) as u64);
         ((self.guide.data.len() + self.guide.cells.len() + self.guide.hold.len())
             * std::mem::size_of::<f32>()) as u64
             + picture
             + in_memory
+            + paperless
             + edges
     }
 
@@ -291,13 +306,18 @@ impl FrameKept {
     ) -> Option<Arc<greycard_render::detail::DetailPlanes>> {
         let wants = edit.detail_wants();
         let headroom = greycard_edit::baseline::shown(self.facts.headroom());
+        let sharpen = edit.sharpen.settings().at_headroom(headroom);
+        if self.meta.source.is_paperless() {
+            return self.kept.planes_for(&wants, None, 1.0, &sharpen);
+        }
         self.kept.planes_for(
             &wants,
             edit.detail
                 .options()
                 .filter(|_| wants.haze)
                 .map(|o| o.at_headroom(headroom)),
-            &edit.sharpen.settings().at_headroom(headroom),
+            sharpen.level_scale,
+            &sharpen,
         )
     }
 

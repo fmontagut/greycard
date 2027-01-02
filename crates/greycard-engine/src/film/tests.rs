@@ -1779,6 +1779,28 @@ fn the_key_takes_the_film_where_it_acts_here() {
         edit.film.enabled = false;
         assert!(matches!(keyed(&edit), (Cow::Borrowed(_), None)));
     });
+    // Without film data, a paperless negative edit (Paper: None +
+    // Negative on) skips both Film and Negative, so it must key as the
+    // plain photo rather than as a converted scan.
+    let mut paperless = greycard_edit::Edit {
+        film: film(&pack),
+        negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
+        ..Default::default()
+    };
+    paperless.film.paper = greycard_edit::Film::NO_PAPER.into();
+    with_read(Some(None), || {
+        let (k, salt) = keyed(&paperless);
+        assert!(salt.is_none());
+        assert!(!k.film.enabled);
+        assert!(!k.negative.enabled);
+        let mut plain = paperless.clone();
+        plain.film.enabled = false;
+        plain.negative = Default::default();
+        assert_eq!(
+            k.develop_key_with(&[], None),
+            plain.develop_key_with(&[], None)
+        );
+    });
 }
 
 /// The timings the notes quote, on the real pack at 24 MP (6000 by

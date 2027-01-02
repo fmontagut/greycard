@@ -1696,6 +1696,7 @@ impl Kept {
         &self,
         wants: &DetailWants,
         haze_after: Option<greycard_core::develop::local_contrast::LocalContrastOptions>,
+        planes_scale: f32,
         sharpen: &SharpenOptions,
     ) -> Option<Arc<DetailPlanes>> {
         let delta = match &self.sharpen {
@@ -1713,7 +1714,7 @@ impl Kept {
                 self.planes
                     .as_ref()
                     .filter(|k| {
-                        k.level_scale == sharpen.level_scale
+                        k.level_scale == planes_scale
                             && k.wants.covers(&bands)
                             && (!wants.haze || k.haze_after == haze_after)
                     })
@@ -4150,7 +4151,7 @@ fn cpu_op(
                     st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::Negative(neg, dmin) => {
-                    finish_paperless(st, neg, dmin, stage.reduced_by, before);
+                    finish_paperless(st, neg, dmin, stage.reduced_by, stage.one_color, before);
                 }
                 crate::film::Applied::GaveWay => {
                     return Err(Retry::Stop(Stopped::GaveWay("film")));
@@ -4201,12 +4202,13 @@ fn finish_paperless(
     neg: WorkingImage,
     dmin: [f32; 3],
     reduced_by: u32,
+    one_color: bool,
     before: BeforeFilm,
 ) {
     place_on_paperless(st, &neg, reduced_by, before.clone());
     st.paperless = Some((dmin, reduced_by, before));
     st.buf = Buf::Working(Arc::new(neg));
-    st.meta.source = Source::Scene(greycard_render::finish::Baseline::ZERO);
+    st.meta.source = Source::Scene(greycard_render::finish::Baseline::paperless(one_color));
 }
 
 fn place_on_paperless(st: &mut Carried, image: &WorkingImage, reduced_by: u32, before: BeforeFilm) {
@@ -4577,7 +4579,7 @@ fn device_run(
                     st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::Negative(neg, dmin) => {
-                    finish_paperless(st, neg, dmin, stage.reduced_by, before);
+                    finish_paperless(st, neg, dmin, stage.reduced_by, stage.one_color, before);
                 }
                 crate::film::Applied::GaveWay => return Err(greycard_gpu::Error::GaveWay),
             }
@@ -7068,6 +7070,84 @@ pub(crate) mod tests {
         assert!(
             walked.taps.guide.is_some(),
             "the guide comes with the kept point"
+        );
+    }
+
+    /// On a paperless negative, Luminance/Color masks, Refine edge, and
+    /// mask Clarity/Dehaze all read the converted positive after
+    /// Stage::Film + Stage::Negative rather than the pre-film scene.
+    #[test]
+    fn paperless_negative_masks_read_the_converted_positive() {
+        let pack = crate::film::use_made_pack();
+        let input = Input::Raw(frame());
+        let mut plain = edit();
+        plain.lens.defringe = false;
+        let purpose = Purpose::Export(Box::default());
+        let pre_film = walk_cpu(&plain, &purpose, &input, 0, &mut Kept::new());
+
+        let mut on = plain.clone();
+        on.film.enabled = true;
+        on.film.negative = crate::film::default_negative(&pack).unwrap();
+        on.film.paper = greycard_edit::Film::NO_PAPER.into();
+        on.film.halation = false;
+        on.film.grain = false;
+        on.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        on.detail.clarity = 0.4;
+        let mut adj = greycard_edit::Adjustment {
+            id: 1,
+            mask: greycard_edit::Mask {
+                refine: 0.5,
+                components: vec![greycard_edit::mask::Component {
+                    shape: greycard_edit::mask::Shape::Luminance {
+                        low: 0.2,
+                        high: 0.8,
+                        low_feather: 0.1,
+                        high_feather: 0.1,
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        adj.look.detail.clarity = 0.5;
+        adj.look.detail.dehaze = 0.3;
+        on.adjustments.push(adj);
+
+        let mut kept = Kept::new();
+        let walked = walk_cpu(&on, &purpose, &input, 0, &mut kept);
+        assert!(walked.meta.source.is_paperless());
+        // No pre-film sample attached even with global Clarity active,
+        // so Luminance/Color masks stay on the converted positive.
+        assert!(walked.taps.sample.is_none());
+
+        let positive = picture(&walked);
+        let pre = picture(&pre_film);
+        let want_picture = greycard_render::refine::mask_picture(&positive);
+        let pre_picture = greycard_render::refine::mask_picture(&pre);
+        assert_ne!(want_picture, pre_picture);
+        assert_eq!(
+            walked.taps.picture.as_deref(),
+            Some(&want_picture),
+            "Refine edge reads the converted positive"
+        );
+
+        let wants = greycard_edit::DetailWants {
+            sample: false,
+            ..on.detail_wants()
+        };
+        let want_planes =
+            DetailPlanes::make_at_scale(&positive, None, walked.meta.clip_level, 1.0, wants)
+                .expect("positive detail planes");
+        let got_planes = walked.taps.planes.as_ref().expect("walked detail planes");
+        assert!(got_planes.sample.is_none());
+        assert_eq!(got_planes.meta.airlight, want_planes.meta.airlight);
+        assert_eq!(got_planes.data, want_planes.data);
+        // `Kept::planes_for` with paperless parameters (`None`, `1.0`)
+        // retrieves the kept positive planes even when global Clarity is on.
+        assert!(
+            kept.planes_for(&wants, None, 1.0, &on.sharpen.settings())
+                .is_some()
         );
     }
 

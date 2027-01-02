@@ -518,6 +518,7 @@ pub(super) fn develop_with(
         h.from_shelf = false;
         h.developed_as = None;
         h.printed = None;
+        h.paperless_positive = None;
         h.edges = None;
         h.for_edges = None;
         // The developed picture the last walk kept is the export's and
@@ -567,6 +568,7 @@ pub(super) fn develop_with(
             h.planes.take(),
             h.mask_picture.take(),
             std::mem::replace(&mut h.guide, Arc::new(greycard_render::finish::Guide::NONE)),
+            h.paperless_positive.take(),
         )
     });
     // The card's free memory before and after a develop on it, for the
@@ -617,11 +619,12 @@ pub(super) fn develop_with(
     // that gave way or failed before its fill was made; or emptied by
     // one that failed after it: then the next develop makes its base
     // anew, and the frame says it shows nothing yet.
-    if let Some((image, planes, mask_picture, guide)) = unfilled {
+    if let Some((image, planes, mask_picture, guide, paperless_positive)) = unfilled {
         h.image = image;
         h.planes = planes;
         h.mask_picture = mask_picture;
         h.guide = guide;
+        h.paperless_positive = paperless_positive;
     } else if fill_round && walked.is_err() {
         debug_assert!(h.kept.is_empty());
         h.developed_as = None;
@@ -726,10 +729,13 @@ pub(super) fn develop_with(
         .unwrap_or_else(|| Arc::new(greycard_render::finish::Guide::NONE));
     // The range masks' picture from before the Detail section is the
     // patched picture kept here, shared, not copied: the viewport puts
-    // it on the GPU beside the planes.
+    // it on the GPU beside the planes. On a paperless negative, no
+    // global Detail runs after Stage::Negative, so range masks sample
+    // the converted positive directly.
     h.planes = greycard_render::detail::DetailPlanes::with_sample(
         walked.taps.planes.clone(),
-        edit.samples_before_detail().then(|| h.patched_picture()),
+        (!walked.meta.source.is_paperless() && edit.samples_before_detail())
+            .then(|| h.patched_picture()),
         walked.meta.clip_level,
     );
     // Where each stage ran, and whether this walk ran it.
@@ -778,22 +784,33 @@ pub(super) fn develop_with(
     if gpu.is_some() && print && !matches!(walked.buf, Buf::Texture(_)) {
         h.kept.take_working(Keep::Developed);
     }
-    let patched = h.patched_picture();
+    let paperless_pos = walked
+        .meta
+        .source
+        .is_paperless()
+        .then(|| match &walked.buf {
+            Buf::Working(img) => Some(img.clone()),
+            _ => None,
+        })
+        .flatten();
+    h.paperless_positive = paperless_pos.clone();
+    let mask_src = paperless_pos.unwrap_or_else(|| h.patched_picture());
     // The refined masks' picture, made only for an edit that refines a
     // mask, and let go when it no longer does: tapped by the walk at the
-    // patched picture, or made of it here.
+    // patched picture (or at the converted positive on a paperless
+    // negative), or made of it here.
     let mask_picture = if !greycard_render::refine::refines(edit) {
         h.mask_picture = None;
         h.kept.forget_mask_picture();
         None
     } else if let Some(picture) = walked.taps.picture.clone() {
         h.mask_picture = Some(KeptMaskPicture {
-            patched: patched.clone(),
+            patched: mask_src.clone(),
             picture: picture.clone(),
         });
         Some(picture)
     } else {
-        Some(super::masks::mask_picture(h, &patched))
+        Some(super::masks::mask_picture(h, &mask_src))
     };
     if let Some(ctx) = gpu.as_ref().filter(|_| !round.aside) {
         // What the device holds for a stage that is off goes.
@@ -894,7 +911,10 @@ pub(super) fn develop_with(
     // window is sent is the one a save's pictures are made of
     // (`FrameKept::printed`). A drag's quick print is not the edit's.
     let printed = match &image {
-        Developed::Halves(halves) if walked.meta.source.is_film() && round.quick.is_none() => {
+        Developed::Halves(halves)
+            if (walked.meta.source.is_film() || walked.meta.source.is_paperless())
+                && round.quick.is_none() =>
+        {
             Some(halves.clone())
         }
         _ => None,

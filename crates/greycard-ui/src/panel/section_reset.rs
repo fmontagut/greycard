@@ -115,12 +115,21 @@ pub(crate) fn reset_section(
             edit.light = original.light;
             edit.display_curve = original.display_curve;
         }
-        "film" => edit.film = original.film.clone(),
+        "film" => {
+            let was_owned = edit.film.owns_negative;
+            edit.film = original.film.clone();
+            if was_owned && !edit.film.is_paperless() {
+                edit.negative.enabled = false;
+            }
+        }
         "color" => edit.color = original.color,
         "curves" => edit.curves = original.curves.clone(),
         "mixer" => edit.mixer = original.mixer,
         "black-and-white" => edit.bw = original.bw,
-        "negative" => edit.negative = original.negative.clone(),
+        "negative" => {
+            edit.negative = original.negative.clone();
+            edit.film.owns_negative = false;
+        }
         "grading" => edit.grading = original.grading,
         "tint" => edit.tint = original.tint,
         "detail" => edit.detail = original.detail,

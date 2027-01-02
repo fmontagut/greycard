@@ -414,14 +414,13 @@ pub const LEVELS: &[Level] = &[
         holds: |e| e.lens.camera_tables,
     },
     // 2027-01-01: a film negative developed without a paper print
-    // (`film.paper == "none"`). An earlier build treats `"none"` as an
-    // unknown paper and renders the frame without the film simulation.
-    // While off, `"none"` round-trips as a string and the picture is
-    // unchanged, so it holds no level beyond 21.
+    // (`film.paper == "none"`), or carrying `film.owns_negative`. An
+    // earlier build treats `"none"` as an unknown paper and would drop
+    // `owns_negative` on a write.
     Level {
         level: PAPERLESS_FILM_LEVEL,
         name: "film.paper_none",
-        holds: |e| e.film.is_paperless(),
+        holds: |e| e.film.is_paperless() || e.film.owns_negative,
     },
 ];
 
@@ -781,7 +780,8 @@ mod tests {
     }
 
     /// A paperless negative (`film.paper == "none"`) holds its level
-    /// while the film is on, and only level 21 when the film is off.
+    /// while the film is on or while `owns_negative` is set, and only
+    /// level 21 once both are off.
     #[test]
     fn a_paperless_film_holds_its_level() {
         let mut edit = Edit::default();
@@ -791,6 +791,9 @@ mod tests {
         assert_eq!(write_floor([&edit]), PAPERLESS_FILM_LEVEL);
         edit.film.enabled = false;
         assert_eq!(write_floor([&edit]), 21);
+        edit.film.owns_negative = true;
+        assert_eq!(write_floor([&edit]), PAPERLESS_FILM_LEVEL);
+        edit.film.owns_negative = false;
         edit.film.enabled = true;
         edit.film.paper = "kodak_portra_endura".into();
         assert_eq!(write_floor([&edit]), 21);

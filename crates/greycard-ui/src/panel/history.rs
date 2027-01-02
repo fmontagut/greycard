@@ -631,8 +631,6 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
         || !crate::panel::beside::develops_alike(st, app, &edit, &st.develop.edit)
         || crate::panel::crop::fills_see_otherwise(st, &edit.geometry)
         || crate::panel::crop::negative_auto_sees_otherwise(st, &edit.geometry);
-    st.develop.negative_for_paperless =
-        crate::panel::film::is_paperless(&edit.film) && edit.negative.enabled;
     st.develop.edit = edit;
     // The history's read of the panel after the state is its edit,
     // so the strip's dots and the headers' resets are the step's,
@@ -724,7 +722,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && *sharpen == b.sharpen
         && *lens_blur == b.lens_blur
         && *effects == b.effects
-        && *film == b.film
+        && film.same_render(&b.film)
         && *lift == b.lift
         && *own_render == b.own_render
         && *negative == b.negative

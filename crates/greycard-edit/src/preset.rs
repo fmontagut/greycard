@@ -195,6 +195,14 @@ impl Section {
         )
     }
 
+    /// Whether a preset saved from `edit` carries this section by
+    /// default: [`Section::by_default`], plus [`Section::Negative`] when
+    /// `edit` is a paperless film negative (`paper == "none"`), where
+    /// Negative is the inversion look rather than a physical roll's scan.
+    pub fn by_default_for(self, edit: &Edit) -> bool {
+        self.by_default() || (self == Section::Negative && edit.film.is_paperless())
+    }
+
     /// Whether a preset's file may carry it at all: all but the crop,
     /// which is laid frame to frame, fitted to each frame's shape, and
     /// which a build before it would refuse the whole file over.
@@ -323,7 +331,7 @@ impl Section {
                 a == b
             }
             Section::DisplayCurve => a.display_curve == b.display_curve,
-            Section::Film => a.film == b.film,
+            Section::Film => a.film.same_render(&b.film),
             Section::WhiteBalance => a.white_balance == b.white_balance,
             Section::Negative => a.negative == b.negative,
             // As `copy`: the learned tier and its blend are not part
@@ -1285,6 +1293,11 @@ impl Preset {
     /// is not laid twice, so a second paste adds nothing; none past
     /// [`crate::MAX_MASKS`], which would be listed and never drawn.
     pub fn apply(&self, onto: &mut Edit) {
+        let had_negative = onto.negative.enabled;
+        let had_owned_negative = onto.film.owns_negative;
+        let sets_film = self.sections.contains(&Section::Film);
+        let sets_negative = self.sections.contains(&Section::Negative)
+            || self.parts.iter().any(|p| p.section() == Section::Negative);
         for s in &self.sections {
             if *s == Section::Adjustments && self.joins_masks() {
                 for a in &self.edit.adjustments {
@@ -1317,6 +1330,31 @@ impl Preset {
         }
         for p in &self.parts {
             p.copy(&self.edit, onto);
+        }
+        if sets_film && !sets_negative {
+            if !onto.film.is_paperless() {
+                if had_owned_negative {
+                    onto.negative.enabled = false;
+                }
+                onto.film.owns_negative = false;
+            } else if !onto.negative.enabled {
+                onto.negative.enabled = true;
+                if matches!(onto.negative.film_type.known(), crate::NegativeKind::Slide) {
+                    onto.negative.film_type = crate::NegativeKind::ColorNegative;
+                }
+                onto.film.owns_negative = true;
+            } else {
+                // Target already had Negative enabled (e.g. a real scan);
+                // preserve its prior ownership rather than adopting the
+                // preset's `owns_negative` flag.
+                onto.film.owns_negative = had_owned_negative;
+            }
+        } else if sets_film && sets_negative {
+            onto.film.owns_negative = onto.film.is_paperless()
+                && onto.negative.enabled
+                && (!had_negative || had_owned_negative);
+        } else if !sets_film && sets_negative {
+            onto.film.owns_negative = false;
         }
     }
 
@@ -4673,6 +4711,121 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&"crop".into())
+        );
+    }
+
+    #[test]
+    fn paperless_negative_presets_carry_negative_and_clear_owned_negative_on_paper() {
+        let mut paperless = Edit::default();
+        paperless.film.enabled = true;
+        paperless.film.negative = "kodak_portra_400".into();
+        paperless.film.paper = crate::Film::NO_PAPER.into();
+        paperless.film.owns_negative = true;
+        paperless.negative = crate::Negative::on(crate::NegativeKind::ColorNegative);
+        paperless.negative.exposure = 0.75;
+
+        // Default checks include Negative for a paperless negative,
+        // and omit it for a real scan (Film off).
+        assert!(Section::Negative.by_default_for(&paperless));
+        let scan = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::ColorNegative),
+            ..Default::default()
+        };
+        assert!(!Section::Negative.by_default_for(&scan));
+
+        // Saving with default checks from a paperless edit carries Negative.
+        let defaults: Vec<Section> = Section::ALL
+            .iter()
+            .copied()
+            .filter(|s| s.by_default_for(&paperless))
+            .collect();
+        let saved = Preset::from_edit("Paperless", &paperless, &defaults);
+        let applied = saved.applied(&Edit::default());
+        assert!(applied.film.is_paperless());
+        assert!(applied.film.owns_negative);
+        assert!(applied.negative.enabled);
+        assert_eq!(applied.negative.exposure, 0.75);
+
+        // Applying a normal film preset (without Negative) onto a
+        // paperless edit turns Negative off when None had turned it on.
+        let mut printed = Edit::default();
+        printed.film.enabled = true;
+        printed.film.negative = "kodak_portra_400".into();
+        printed.film.paper = "kodak_portra_endura".into();
+        let normal_preset = Preset::from_edit("Printed", &printed, &[Section::Film]);
+        let onto_paperless = normal_preset.applied(&paperless);
+        assert!(!onto_paperless.negative.enabled);
+        assert!(!onto_paperless.film.owns_negative);
+        assert_eq!(onto_paperless.film.paper, "kodak_portra_endura");
+
+        // The same normal film preset leaves a real scan's Negative on.
+        let onto_scan = normal_preset.applied(&scan);
+        assert!(onto_scan.negative.enabled);
+
+        // A paperless preset without Section::Negative auto-enables Negative
+        // on a plain raw, but never marks a real scan as paperless-owned.
+        let film_only = Preset::from_edit("FilmOnly", &paperless, &[Section::Film]);
+        let onto_plain = film_only.applied(&Edit::default());
+        assert!(onto_plain.film.is_paperless());
+        assert!(onto_plain.negative.enabled);
+        assert!(onto_plain.film.owns_negative);
+        let film_only_onto_scan = film_only.applied(&scan);
+        assert!(film_only_onto_scan.film.is_paperless());
+        assert!(film_only_onto_scan.negative.enabled);
+        assert!(!film_only_onto_scan.film.owns_negative);
+
+        // Applying a saved paperless preset (carrying both Film and Negative)
+        // onto a real scan does NOT claim ownership, so a later real-paper
+        // preset keeps the scan's Negative on.
+        let saved_onto_scan = saved.applied(&scan);
+        assert!(saved_onto_scan.film.is_paperless());
+        assert!(saved_onto_scan.negative.enabled);
+        assert!(!saved_onto_scan.film.owns_negative);
+        assert!(normal_preset.applied(&saved_onto_scan).negative.enabled);
+
+        // Applying a hand-authored / scan-origin paperless preset (`owns_negative == false`,
+        // carrying both Film and Negative) onto a plain raw claims ownership, so a later
+        // real-paper preset turns Negative off.
+        let mut authored = paperless.clone();
+        authored.film.owns_negative = false;
+        let authored_preset =
+            Preset::from_edit("Authored", &authored, &[Section::Film, Section::Negative]);
+        let authored_onto_plain = authored_preset.applied(&Edit::default());
+        assert!(authored_onto_plain.film.owns_negative);
+        assert!(!normal_preset.applied(&authored_onto_plain).negative.enabled);
+
+        // Applying a Film-off paperless preset with stale `owns_negative` + Negative off
+        // clears `owns_negative`.
+        let mut stale = paperless.clone();
+        stale.film.enabled = false;
+        stale.negative.enabled = false;
+        let stale_preset = Preset::from_edit("Stale", &stale, &[Section::Film, Section::Negative]);
+        assert!(!stale_preset.applied(&paperless).film.owns_negative);
+
+        // Applying a Film-only paperless preset onto a raw with dormant Slide resets
+        // film_type to ColorNegative so inversion actually runs.
+        let mut dormant_slide = Edit::default();
+        dormant_slide.negative.film_type = crate::NegativeKind::Slide;
+        let onto_dormant_slide = film_only.applied(&dormant_slide);
+        assert!(onto_dormant_slide.negative.enabled);
+        assert_eq!(
+            onto_dormant_slide.negative.film_type,
+            crate::NegativeKind::ColorNegative
+        );
+
+        // `owns_negative` does not alter develop_key or emit a Film history row,
+        // and `key::FILM` stays at `"film-4"`.
+        assert_eq!(crate::key::FILM, "film-4");
+        let mut toggled = paperless.clone();
+        toggled.film.owns_negative = false;
+        assert_eq!(
+            paperless.develop_key_with(&[], None),
+            toggled.develop_key_with(&[], None)
+        );
+        toggled.negative.enabled = false;
+        assert_eq!(
+            crate::history::describe(&paperless, &toggled, &[]),
+            "Negative off"
         );
     }
 }

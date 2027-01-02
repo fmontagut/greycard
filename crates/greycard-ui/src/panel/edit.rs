@@ -47,13 +47,19 @@ pub(crate) fn edit_to_develop(app: &App, edit: &Edit) -> Edit {
     }
     // The white, the picture's and a mask's, a Color mask's hue, and
     // the defringe are of the scene, and a film prints it: their
-    // droppers read it from before the film.
+    // droppers read it from before the film. On a paperless negative,
+    // turning Film off must also turn Negative off so the raw photo is
+    // not inverted as a scan while picking white or defringe.
+    let paperless = crate::panel::film::is_paperless(&edit.film);
     if crate::panel::viewport::dropper_before_film(
         &app.get_picking(),
         app.get_panel_tab() == "Masks",
-        crate::panel::film::is_paperless(&edit.film),
+        paperless,
     ) {
         shown.film.enabled = false;
+        if paperless {
+            shown.negative.enabled = false;
+        }
     }
     // The negative's dropper reads the clear film off the scan, so
     // with the conversion on there is no clear film left to read:
@@ -1250,44 +1256,50 @@ fn shown_negative_base(edit: &Edit) -> [f32; 3] {
 }
 
 /// Auto-manage `NEGATIVE` across paperless film transitions in the
-/// same history step as the Film change that triggered it:
+/// same history step as the Film change that triggered it, persisting
+/// ownership on `edit.film.owns_negative`:
 /// 1. Paper -> None (negative stock): turn Negative on with matching
-///    film type if it was off, setting `flag = true`.
-/// 2. None -> real paper / slide: turn Negative off if `flag` is true;
-///    clear `flag`.
-/// 3. Stock switch while paperless: update `film_type` if `flag` is true.
-/// 4. Film off -> Film on while `paper == "none"` (Option 1A): Film off
-///    turns Negative off while keeping `flag = true` for the session so
-///    re-enabling Film restores Negative cleanly.
+///    film type if it was off, setting `owns_negative = true`.
+/// 2. None -> real paper / slide: turn Negative off if `owns_negative`;
+///    clear `owns_negative`.
+/// 3. Stock switch while paperless: update `film_type` if `owns_negative`.
+/// 4. Film off -> Film on while `paper == "none"`: Film off turns
+///    Negative off while keeping `owns_negative = true` so re-enabling
+///    Film restores Negative cleanly even after close and reopen.
 ///
-/// Manually toggling `NEGATIVE` clears `flag`.
-fn sync_paperless_negative(flag: &mut bool, was: &Edit, now: &mut Edit, app: &App) -> bool {
+/// Manually toggling `NEGATIVE` clears `owns_negative`.
+fn sync_paperless_negative(was: &Edit, now: &mut Edit, app: &App) -> bool {
     if now.negative.enabled != was.negative.enabled {
-        *flag = false;
+        now.film.owns_negative = false;
         return false;
     }
     let was_paperless = crate::panel::film::is_paperless(&was.film);
     let now_paperless = crate::panel::film::is_paperless(&now.film);
     let mut changed = false;
     if !was_paperless && now_paperless {
-        if !now.negative.enabled && (was.film.paper != greycard_edit::Film::NO_PAPER || *flag) {
+        if !now.negative.enabled
+            && (was.film.paper != greycard_edit::Film::NO_PAPER || was.film.owns_negative)
+        {
             now.negative.enabled = true;
             now.negative.film_type = crate::panel::film::stock_negative_kind(&now.film.negative);
-            *flag = true;
+            now.film.owns_negative = true;
             changed = true;
         }
     } else if was_paperless && !now_paperless {
-        if *flag {
+        if was.film.owns_negative {
             now.negative.enabled = false;
-            if now.film.enabled {
-                *flag = false;
-            }
+            // Keep ownership while Film is off so re-enabling Film
+            // restores Negative; clear it when moving to a real paper
+            // or slide.
+            now.film.owns_negative = !now.film.enabled;
             changed = true;
         }
+    } else if !was_paperless && !now_paperless && now.film.paper != greycard_edit::Film::NO_PAPER {
+        now.film.owns_negative = false;
     } else if was_paperless
         && now_paperless
         && now.film.negative != was.film.negative
-        && *flag
+        && now.film.owns_negative
         && now.negative.enabled
     {
         let kind = crate::panel::film::stock_negative_kind(&now.film.negative);
@@ -1299,11 +1311,6 @@ fn sync_paperless_negative(flag: &mut bool, was: &Edit, now: &mut Edit, app: &Ap
     if changed {
         app.set_negative_enabled(now.negative.enabled);
         app.set_negative_film_type(now.negative.film_type.serialized().into());
-    }
-    if changed
-        || was_paperless != now_paperless
-        || (now_paperless && now.film.negative != was.film.negative)
-    {
         app.set_negative_base_color(negative_base_swatch(shown_negative_base(now)));
     }
     changed
@@ -2543,10 +2550,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let held = app.global::<crate::SliderHold>().get_held() && !st.develop.original.on;
             crate::panel::original::off(&mut st, &app, true);
             let mut edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            let paperless_auto_toggled = {
-                let d = &mut st.develop;
-                sync_paperless_negative(&mut d.negative_for_paperless, &d.edit, &mut edit, &app)
-            };
+            let paperless_auto_toggled = sync_paperless_negative(&st.develop.edit, &mut edit, &app);
             if crate::panel::film::is_paperless(&edit.film) && app.get_picking() == "Negative" {
                 let _ = crate::panel::viewport::dropper_down(&mut st, &app);
             }

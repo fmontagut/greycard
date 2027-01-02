@@ -256,3 +256,45 @@ fn the_words_go_down_when_the_section_acts_again() {
         assert_eq!(app.get_tip_text(), "", "down on the {part}");
     }
 }
+
+/// Under Paper: None (paperless negative), LOOK and Display curve still
+/// act and must not be dimmed, while GRAIN and HALATION still follow
+/// FILM's own Grain and Halation amounts.
+#[test]
+fn paperless_film_leaves_look_and_display_curve_active_while_dimming_grain_and_halation() {
+    let app = raw_on("Develop");
+    app.set_collapsed_light(false);
+    app.set_film_enabled(true);
+    app.set_film_paper(greycard_edit::Film::NO_PAPER.into());
+    says(&app, "LookSection", "", "paperless FILM on");
+    let curve = "LightSection::display-curve-choice";
+    crate::testing::by_id(&app, curve);
+    let words = crate::testing::by_id(&app, "LightSection::display-curve-words");
+    assert_eq!(hover(&app, words), "", "display curve active under None");
+    assert_ne!(app.get_display_curve(), "AgX");
+    crate::testing::click_segment(&app, curve, "AgX");
+    assert_eq!(
+        app.get_display_curve(),
+        "AgX",
+        "display curve takes clicks under None"
+    );
+
+    let effects = raw_on("Effects");
+    effects.set_film_enabled(true);
+    effects.set_film_paper(greycard_edit::Film::NO_PAPER.into());
+    let grain_why =
+        crate::tr!("FILM's own grain is used instead. Set it to 0% there to use this one.");
+    let halation_why =
+        crate::tr!("FILM's own halation is used instead. Set it to 0% there to use this one.");
+    says(&effects, "GrainSection", &grain_why, "paperless grain > 0");
+    says(
+        &effects,
+        "HalationSection",
+        &halation_why,
+        "paperless halation > 0",
+    );
+    effects.set_film_grain(0.0);
+    says(&effects, "GrainSection", "", "paperless grain at 0%");
+    effects.set_film_halation(0.0);
+    says(&effects, "HalationSection", "", "paperless halation at 0%");
+}

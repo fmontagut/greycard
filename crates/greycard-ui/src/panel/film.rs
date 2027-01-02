@@ -96,15 +96,10 @@ fn pack_here() -> Option<Arc<Pack>> {
     PACK.with(|p| p.borrow().clone())
 }
 
-/// Whether `negative` is a slide stock in the loaded pack.
-pub(crate) fn is_slide(negative: &str) -> bool {
-    pack_here().is_some_and(|p| film::scans(&p, negative))
-}
-
 /// Whether `film` is a paperless negative (enabled, `paper == "none"`,
 /// and not a slide stock).
 pub(crate) fn is_paperless(film: &Film) -> bool {
-    film.is_paperless() && !is_slide(&film.negative)
+    film.is_paperless() && !pack_here().is_some_and(|p| film::scans(&p, &film.negative))
 }
 
 /// The Negative section's film type matching `negative` in the loaded
@@ -197,7 +192,7 @@ fn current(app: &App) -> Film {
 /// each keeps: switched on once, an edit keeps the stocks and the base
 /// recorded then for the next switch-on, and off they render nothing.
 pub(crate) fn stands_as(film: &Film, start: &Film) -> bool {
-    film == start || !(film.enabled || start.enabled)
+    film.same_render(start) || !(film.enabled || start.enabled)
 }
 
 /// `film` on the panel.

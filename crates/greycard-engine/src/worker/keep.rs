@@ -289,8 +289,7 @@ pub(super) fn keep_open(
                 // A print has the masks' Detail in it already.
                 base.planes_for(&keep.edit)
                     .filter(|_| !base.meta.source.is_film()),
-                keep.edit
-                    .samples_before_detail()
+                (!base.meta.source.is_paperless() && keep.edit.samples_before_detail())
                     .then(|| base.patched_picture()),
                 base.meta.clip_level,
             ),
@@ -337,7 +336,7 @@ fn edges_for(
 /// print, there so a move of the film walks again from it, and never
 /// the edit's picture.
 pub(super) fn developed_picture(base: &FrameKept) -> Option<crate::edited_pictures::Developed> {
-    if base.meta.source.is_film() {
+    if base.meta.source.is_film() || base.meta.source.is_paperless() {
         return base
             .printed
             .clone()

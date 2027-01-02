@@ -136,22 +136,23 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.bw != a.bw {
         out.push(black_and_white(b, a));
     }
-    // When switching Paper: None <-> real paper, switching stocks while
-    // paperless, or toggling Film off/on while paperless, the panel
-    // toggles Negative (and its film type) in the same history step.
-    // Name the step after the Film change alone so the history row
-    // stays clean ("Film paper", "Film off", "Film stock").
-    let negative_for_paperless = b.film != a.film
-        && (b.film.paper == crate::Film::NO_PAPER || a.film.paper == crate::Film::NO_PAPER)
-        && b.negative != a.negative
-        && b.negative
-            == crate::Negative {
-                enabled: b.negative.enabled,
-                film_type: b.negative.film_type,
-                ..a.negative.clone()
-            };
-    if b.negative != a.negative && !negative_for_paperless {
-        out.push(negative(&b.negative, &a.negative));
+    if b.negative != a.negative {
+        // When switching Paper: None <-> real paper, switching stocks while
+        // paperless, or toggling Film off/on while paperless, the panel
+        // toggles Negative (and its film type) in the same history step.
+        // Name the step after the Film change alone so the history row
+        // stays clean ("Film paper", "Film off", "Film stock").
+        let negative_for_paperless = !b.film.same_render(&a.film)
+            && (b.film.paper == crate::Film::NO_PAPER || a.film.paper == crate::Film::NO_PAPER)
+            && b.negative
+                == crate::Negative {
+                    enabled: b.negative.enabled,
+                    film_type: b.negative.film_type,
+                    ..a.negative.clone()
+                };
+        if !negative_for_paperless {
+            out.push(negative(&b.negative, &a.negative));
+        }
     }
     if b.noise != a.noise {
         out.push(noise(b, a));
@@ -244,7 +245,7 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.lens_blur != a.lens_blur {
         out.push(lens_blur(&b.lens_blur, &a.lens_blur));
     }
-    if b.film != a.film {
+    if !b.film.same_render(&a.film) {
         out.push(film(&b.film, &a.film));
         // A switch-on that picked a larger format for a large picture
         // says which: nobody chose it.

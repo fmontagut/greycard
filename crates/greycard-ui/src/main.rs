@@ -1100,7 +1100,6 @@ impl State {
                 held_reduced: Default::default(),
                 film_waits: Vec::new(),
                 film_mask_landed: false,
-                negative_for_paperless: false,
                 held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,

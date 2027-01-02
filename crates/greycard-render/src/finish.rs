@@ -294,10 +294,11 @@ pub struct Baseline {
     /// own tag, not one of ours (a merge, a linear DNG of a develop),
     /// whose tag is our headroom and not the maker's word.
     dng: Option<i16>,
-    /// True for a zero baseline that ignores `edit.lift` and
-    /// `edit.light.baseline` (e.g. a paperless film negative whose raw
-    /// baseline and lift were already spent exposing the film stock).
-    fixed: bool,
+    /// `Some(one_color)` for a paperless film negative whose raw
+    /// baseline and lift were already spent exposing the film stock
+    /// (`one_color` is whether the stock is monochrome, for GRAIN
+    /// suppression); `None` for an ordinary scene.
+    paperless: Option<bool>,
 }
 
 impl Baseline {
@@ -307,17 +308,20 @@ impl Baseline {
         headroom: 0,
         lift: 0,
         dng: None,
-        fixed: false,
+        paperless: None,
     };
 
-    /// Zero baseline that ignores `edit.lift` and `edit.light.baseline`.
-    pub const ZERO: Baseline = Baseline {
-        body: 0,
-        headroom: 0,
-        lift: 0,
-        dng: None,
-        fixed: true,
-    };
+    /// Zero baseline for a paperless film negative with stock
+    /// monochrome flag `one_color`.
+    pub const fn paperless(one_color: bool) -> Baseline {
+        Baseline {
+            body: 0,
+            headroom: 0,
+            lift: 0,
+            dng: None,
+            paperless: Some(one_color),
+        }
+    }
 
     pub fn of_stops(stops: f32) -> Baseline {
         Baseline {
@@ -325,7 +329,7 @@ impl Baseline {
             headroom: 0,
             lift: 0,
             dng: None,
-            fixed: false,
+            paperless: None,
         }
     }
 
@@ -350,7 +354,7 @@ impl Baseline {
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
             lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
-            fixed: false,
+            paperless: None,
         }
     }
 
@@ -421,7 +425,7 @@ impl Source {
     /// the viewport, the export, the scopes, and Auto read one zero.
     pub fn lifted(self, edit: &Edit) -> Source {
         match self {
-            Source::Scene(b) if b.fixed => Source::Scene(b),
+            Source::Scene(b) if b.paperless.is_some() => Source::Scene(b),
             Source::Scene(b) => Source::Scene(Baseline {
                 lift: hundredths(edit.lift_stops()),
                 ..b
@@ -475,12 +479,18 @@ impl Source {
         matches!(self, Source::Film(_))
     }
 
+    /// Whether this is a paperless film negative (`Source::Scene` with
+    /// [`Baseline::paperless`]).
+    pub fn is_paperless(self) -> bool {
+        matches!(self, Source::Scene(b) if b.paperless.is_some())
+    }
+
     /// The baseline the display white follows: [`Source::baseline`]
     /// without a merge's headroom, so a merge renders as its reference
     /// frame did.
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
-            Source::Scene(b) if b.fixed => 0.0,
+            Source::Scene(b) if b.paperless.is_some() => 0.0,
             Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
             Source::Display | Source::Film(_) => 0.0,
         }
@@ -3300,10 +3310,16 @@ pub fn picture_grain(edit: &Edit, source: Source) -> Grain {
 }
 
 /// [`picture_grain`] of `grain`, `laid` what the film lays of its own:
-/// the color of it nothing to a print of one color.
+/// the color of it nothing to a print or paperless negative of one
+/// color.
 pub fn film_grain(grain: Grain, source: Source, laid: GrainLaid) -> Grain {
-    if let Source::Film(print) = source
-        && (laid.brightness || laid.color && !print.one_color)
+    let film_one_color = match source {
+        Source::Film(print) => Some(print.one_color),
+        Source::Scene(b) => b.paperless,
+        Source::Display => None,
+    };
+    if let Some(one_color) = film_one_color
+        && (laid.brightness || laid.color && !one_color)
     {
         Grain {
             enabled: false,
@@ -5236,7 +5252,7 @@ mod tests {
             ..Edit::default()
         };
         lifted.light.baseline = Some(0.5);
-        let zero = Source::Scene(Baseline::ZERO);
+        let zero = Source::Scene(Baseline::paperless(false));
         assert!(zero.is_scene());
         assert_eq!(zero.lifted(&lifted).baseline(&lifted.light), 0.0);
         assert_eq!(Source::Display.baseline(&kept), 0.0);
@@ -5266,6 +5282,25 @@ mod tests {
             0.0
         );
         assert_eq!(picture_grain(&grainy, Source::SCENE), grainy.grain);
+        // Under a paperless film negative, GRAIN follows the same rule
+        // as on a print: suppressed while FILM lays its own grain,
+        // active at 0%, and monochrome stocks ignore chroma-only grain.
+        let paperless_color = Source::Scene(Baseline::paperless(false));
+        let paperless_mono = Source::Scene(Baseline::paperless(true));
+        assert!(paperless_color.is_paperless() && paperless_mono.is_paperless());
+        assert!(!Source::SCENE.is_paperless());
+        assert_eq!(picture_grain(&grainy, paperless_color).acting(), 0.0);
+        let mut film_grain_off = grainy.clone();
+        film_grain_off.film.set_grain(0.0);
+        assert_eq!(
+            picture_grain(&film_grain_off, paperless_color),
+            grainy.grain
+        );
+        let mut chroma_only = grainy.clone();
+        chroma_only.film.set_grain(0.0);
+        chroma_only.film.set_grain_color(Some(0.5));
+        assert_eq!(picture_grain(&chroma_only, paperless_color).acting(), 0.0);
+        assert_eq!(picture_grain(&chroma_only, paperless_mono), grainy.grain);
         grainy.film.set_grain(0.01);
         assert_eq!(
             picture_grain(&grainy, Source::Film(FilmPrint::default())).acting(),

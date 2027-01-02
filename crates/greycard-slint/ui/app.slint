@@ -2296,6 +2296,11 @@ export component App inherits Window {
     // As the develop builds its stage: on a raw alone, with the data,
     // both stocks, and a base recorded or a match that did not fail.
     property <bool> film-acting: root.film-available && root.film-enabled && root.film-known && root.raw-input;
+    // Paperless negative simulation: linear transmittance passed to NEGATIVE.
+    property <bool> film-paperless: root.film-enabled && !root.film-scanned && root.film-paper == "none";
+    // True when FILM prints the picture (superseding LOOK and Display curve);
+    // false under Paper: None, where both LOOK and Display curve still act.
+    property <bool> film-printing: root.film-acting && !root.film-paperless;
     // The FILM section is there only with a raw, and the data or its
     // offer. Its tab and strip button are there always, for the
     // NEGATIVE section above it, which wants neither.
@@ -7881,7 +7886,7 @@ export component App inherits Window {
                                     reset-clicked => { root.section-reset(section); }
                                     collapsed-look <=> root.collapsed-look;
                                     // A film's print takes the look's place.
-                                    superseded: root.film-acting;
+                                    superseded: root.film-printing;
                                     // LOOK's hover while dimmed; FILM is the section that is on
                                     superseded-why: @tr("FILM sets the look while it is on");
                                     look-enabled <=> root.look-enabled;
@@ -8014,9 +8019,9 @@ export component App inherits Window {
                                     light-enabled <=> root.light-enabled;
                                     display-curve <=> root.display-curve;
                                     show-display-curve: root.target == 0 && root.raw-input;
-                                    display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-acting;
+                                    display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-printing;
                                     // The display curve's hover while dimmed
-                                    display-curve-why: root.film-acting
+                                    display-curve-why: root.film-printing
                                         ? @tr("FILM sets the display curve while it is on")
                                         : @tr("Profile tone curve takes its place while it is on");
                                     collapsed-light <=> root.collapsed-light;
@@ -8718,7 +8723,7 @@ export component App inherits Window {
                                     negative-black <=> root.negative-black;
                                     negative-white <=> root.negative-white;
                                     negative-auto-black-white <=> root.negative-auto-black-white;
-                                    film-paperless: root.film-enabled && !root.film-scanned && root.film-paper == "none";
+                                    film-paperless: root.film-paperless;
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }

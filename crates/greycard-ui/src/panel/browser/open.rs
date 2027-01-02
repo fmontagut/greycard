@@ -509,8 +509,6 @@ fn pick_pending(st: &mut State, app: &App, worker: &Worker, i: usize, row: i32) 
         st.launch.overridden = None;
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
-        st.develop.negative_for_paperless =
-            crate::panel::film::is_paperless(&edit.film) && edit.negative.enabled;
         st.develop.edit = edit;
         st.views.panel_stand_in = Some(path.clone());
         show_history(st, app);
@@ -693,8 +691,6 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.guiding.clear();
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
-        st.develop.negative_for_paperless =
-            crate::panel::film::is_paperless(&edit.film) && edit.negative.enabled;
         st.develop.edit = edit;
         st.views.panel_stand_in = Some(file.clone());
         st.current = Some(i);

@@ -654,8 +654,11 @@ pub(super) fn picture_for(
     if !greycard_render::refine::refines(edit) {
         return None;
     }
-    let patched = b.patched_picture();
-    Some(mask_picture(b, &patched))
+    let src = b
+        .paperless_positive
+        .clone()
+        .unwrap_or_else(|| b.patched_picture());
+    Some(mask_picture(b, &src))
 }
 
 /// `b`'s guide plane with the refined masks' `picture` beside it, when

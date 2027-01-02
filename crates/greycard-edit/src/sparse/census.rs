@@ -938,6 +938,7 @@ fn film_tree(f: &crate::Film) -> Value {
             grain_color_amount,
             filter => en_of(lens_filter_enum),
             format => en_of(film_format_enum),
+            owns_negative,
         }
     )
 }
@@ -1318,6 +1319,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         grain_color_amount: Some(0.25),
         filter: crate::LensFilter::Red,
         format: crate::FilmFormat::SixSeven,
+        owns_negative: true,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;

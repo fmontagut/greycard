@@ -2582,7 +2582,7 @@ fn fitted_note(st: &State, shown: Option<&greycard_edit::look::Entry>) -> String
 pub(crate) fn preset_checks(edit: &Edit) -> crate::carry::Checks {
     let plain = Edit::default();
     crate::carry::Checks::from_fn(crate::carry::masks_of(edit), |s, j| {
-        if !s.by_default() || s.same(edit, &plain) {
+        if !s.by_default_for(edit) || s.same(edit, &plain) {
             return false;
         }
         let changed: Vec<bool> = s.parts().map(|p| !p.same(edit, &plain)).collect();

@@ -1157,7 +1157,7 @@ fn paperless_negative_auto_toggles_negative_and_handles_droppers() {
     assert!(app.get_film_known());
     assert!(app.get_negative_enabled());
     assert_eq!(app.get_negative_film_type(), "color-negative");
-    assert!(state.borrow().develop.negative_for_paperless);
+    assert!(state.borrow().develop.edit.film.owns_negative);
     assert_eq!(state.borrow().develop.edit.film.base, None);
     // Negative Base dropper is ignored while paperless.
     app.invoke_pick_started("Negative".into());
@@ -1181,17 +1181,17 @@ fn paperless_negative_auto_toggles_negative_and_handles_droppers() {
     app.set_film_enabled(false);
     app.invoke_develop_changed();
     assert!(!app.get_negative_enabled());
-    assert!(state.borrow().develop.negative_for_paperless);
+    assert!(state.borrow().develop.edit.film.owns_negative);
     app.set_film_enabled(true);
     app.invoke_develop_changed();
     assert!(app.get_negative_enabled());
-    assert!(state.borrow().develop.negative_for_paperless);
+    assert!(state.borrow().develop.edit.film.owns_negative);
 
     // 3. Switching to a slide resets paper away from "none" and turns Negative off.
     app.set_film_negative("test_slide".into());
     app.invoke_develop_changed();
     assert!(!app.get_negative_enabled());
-    assert!(!state.borrow().develop.negative_for_paperless);
+    assert!(!state.borrow().develop.edit.film.owns_negative);
     assert_ne!(state.borrow().develop.edit.film.paper, Film::NO_PAPER);
 
     // 4. Back to test_film + Paper: None, then None -> real paper turns Negative off.
@@ -1199,25 +1199,25 @@ fn paperless_negative_auto_toggles_negative_and_handles_droppers() {
     app.set_film_paper(Film::NO_PAPER.into());
     app.invoke_develop_changed();
     assert!(app.get_negative_enabled());
-    assert!(state.borrow().develop.negative_for_paperless);
+    assert!(state.borrow().develop.edit.film.owns_negative);
     app.set_film_paper("test_paper".into());
     app.invoke_develop_changed();
     assert!(!app.get_negative_enabled());
-    assert!(!state.borrow().develop.negative_for_paperless);
+    assert!(!state.borrow().develop.edit.film.owns_negative);
 
     // 5. Real-scan safety: if Negative was already on before Paper -> None,
     //    switching back to real paper leaves Negative on; and an active
     //    Negative dropper is put down when entering Paper: None.
     app.set_negative_enabled(true);
     app.invoke_develop_changed();
-    assert!(!state.borrow().develop.negative_for_paperless);
+    assert!(!state.borrow().develop.edit.film.owns_negative);
     app.set_picking("Negative".into());
     app.set_film_paper(Film::NO_PAPER.into());
     app.invoke_develop_changed();
     assert!(app.get_picking().is_empty());
     assert!(app.get_negative_enabled());
-    assert!(!state.borrow().develop.negative_for_paperless);
-    // On a paperless negative (`Source::Scene(Baseline::ZERO)` with
+    assert!(!state.borrow().develop.edit.film.owns_negative);
+    // On a paperless negative (`Source::Scene(Baseline::paperless(false))` with
     // `before_film`), `draws_the_edits_film` matches the stock, and
     // `auto_white_grid(..., true)` reads `before_film` while `false`
     // (Auto Light) falls through to the post-inversion positive.
@@ -1230,8 +1230,9 @@ fn paperless_negative_auto_toggles_negative_and_handles_droppers() {
             greycard_render::finish::Source::SCENE,
             stage.stock(),
         );
-        st.develop.drawn_kind =
-            greycard_render::finish::Source::Scene(greycard_render::finish::Baseline::ZERO);
+        st.develop.drawn_kind = greycard_render::finish::Source::Scene(
+            greycard_render::finish::Baseline::paperless(false),
+        );
         st.develop.drawn_guide =
             std::sync::Arc::new(greycard_render::finish::Guide::NONE.with_before_film(before));
         assert!(film::with_read(Some(Some(pack.clone())), || {
@@ -1312,6 +1313,127 @@ fn rapid_paperless_then_negative_or_paper_change_keeps_undo_step() {
         assert_eq!(st.develop.edit.film.paper, Film::NO_PAPER);
         assert!(st.develop.edit.negative.enabled);
     }
+}
+
+/// Items 1, 2, 3, and 9:
+/// - Neutral (W) and Defringe droppers on Paper: None turn both Film
+///   and Negative off in `edit_to_develop` (real scans stay inverted).
+/// - Reset on FILM turns off paperless-owned Negative, leaving manual
+///   real-scan Negative untouched.
+/// - Save-preset default checks tick Negative for Paper: None edits.
+/// - `film.owns_negative` survives JSON close/reopen so Film off ->
+///   reopen -> Film on restores Negative, and None -> reopen -> paper
+///   turns Negative off only when None owned it.
+#[test]
+fn paperless_negative_dropper_reset_presets_and_reopen() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pack = film::made_pack();
+    offer(&app, pack);
+
+    // Start with Paper: None (auto-enables Negative with owns_negative = true).
+    app.set_film_enabled(true);
+    app.set_film_negative("test_film".into());
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    assert!(state.borrow().develop.edit.film.owns_negative);
+
+    // Item 1: Neutral (W) and Defringe droppers turn off BOTH Film and Negative.
+    for kind in ["White", "Defringe"] {
+        app.set_picking(kind.into());
+        let shown = crate::panel::edit::edit_to_develop(&app, &state.borrow().develop.edit);
+        assert!(!shown.film.enabled, "{kind} turns Film off");
+        assert!(!shown.negative.enabled, "{kind} turns Negative off too");
+    }
+    app.set_picking("".into());
+    // Contrast with a real scan (Film off, Negative on): White dropper keeps Negative on.
+    let scan = greycard_edit::Edit {
+        negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
+        ..Default::default()
+    };
+    app.set_picking("White".into());
+    assert!(
+        crate::panel::edit::edit_to_develop(&app, &scan)
+            .negative
+            .enabled
+    );
+    app.set_picking("".into());
+
+    // Item 3 (UI): preset_checks ticks Section::Negative for a paperless edit,
+    // and leaves it unticked for a real scan.
+    let p_checks = crate::panel::assets::preset_checks(&state.borrow().develop.edit);
+    assert!(
+        p_checks
+            .choice()
+            .sections
+            .contains(&greycard_edit::Section::Negative)
+    );
+    let s_checks = crate::panel::assets::preset_checks(&scan);
+    assert!(
+        !s_checks
+            .choice()
+            .sections
+            .contains(&greycard_edit::Section::Negative)
+    );
+
+    // Item 2: Reset on FILM turns off paperless-owned Negative.
+    app.invoke_section_reset("film".into());
+    assert!(!app.get_film_enabled());
+    assert!(!app.get_negative_enabled());
+    assert!(!state.borrow().develop.edit.film.owns_negative);
+
+    // Re-enter Paper: None, turn Film off, then simulate close & reopen
+    // via JSON round-trip: turning Film back on must restore Negative.
+    app.set_film_enabled(true);
+    app.set_film_negative("test_film".into());
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    app.set_film_enabled(false);
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+    assert!(state.borrow().develop.edit.film.owns_negative);
+
+    let reopen = || {
+        let json = serde_json::to_string(&state.borrow().develop.edit).unwrap();
+        let reopened: greycard_edit::Edit = serde_json::from_str(&json).unwrap();
+        let mut st = state.borrow_mut();
+        crate::panel::edit::show_edit(&st, &reopened, &app, None);
+        st.develop.edit = reopened;
+    };
+
+    reopen();
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(
+        app.get_negative_enabled(),
+        "Film on after close/reopen restores Negative"
+    );
+
+    // Close & reopen while Paper: None + Negative on, then choose a real
+    // paper: Negative turns back off.
+    reopen();
+    app.set_film_paper("test_paper".into());
+    app.invoke_develop_changed();
+    assert!(
+        !app.get_negative_enabled(),
+        "real paper after close/reopen turns off paperless-owned Negative"
+    );
+
+    // Real scan safety across close/reopen & Reset on FILM: manual Negative
+    // stays on when picking a real paper or resetting FILM.
+    app.set_negative_enabled(true);
+    app.invoke_develop_changed();
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    reopen();
+    app.invoke_section_reset("film".into());
+    assert!(
+        app.get_negative_enabled(),
+        "Reset on FILM leaves manual scan Negative on"
+    );
 }
 
 /// A converted frame with its film on, on the Film tab, its develop up

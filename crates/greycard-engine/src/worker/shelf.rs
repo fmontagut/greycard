@@ -794,6 +794,9 @@ impl Shelf {
         held.kept.shelve();
         held.planes = None;
         held.printed = None;
+        if held.paperless_positive.take().is_some() || held.meta.source.is_paperless() {
+            held.mask_picture = None;
+        }
         held.edges = None;
         held.for_edges = None;
         held.from_shelf = false;
@@ -3240,5 +3243,23 @@ mod tests {
             assert_eq!(heard.try_recv().unwrap().bases, goes, "{what}");
             assert_eq!(shelf.len(), 5 - goes, "{what}");
         }
+    }
+
+    #[test]
+    fn shelving_a_paperless_frame_drops_mask_picture_holding_paperless_positive() {
+        let mut kept = base(&Edit::default(), 0, 32, 24);
+        kept.meta.source = greycard_render::finish::Source::Scene(
+            greycard_render::finish::Baseline::paperless(false),
+        );
+        let pos = Arc::new(WorkingImage::new(32, 24));
+        kept.paperless_positive = Some(pos.clone());
+        kept.mask_picture = Some(super::base::KeptMaskPicture {
+            patched: pos.clone(),
+            picture: Arc::new(greycard_render::refine::mask_picture(&pos)),
+        });
+        assert!(kept.beside().mask_picture.is_none());
+        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+        assert!(shelf.put(file("paperless"), kept, false));
+        assert_eq!(Arc::strong_count(&pos), 1);
     }
 }

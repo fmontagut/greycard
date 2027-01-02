@@ -75,6 +75,12 @@ pub struct Film {
         deserialize_with = "crate::meta::newer_loose"
     )]
     pub format: FilmFormat,
+    /// True when paperless `Paper: None` turned the Negative section on,
+    /// so turning Film off/on, resetting FILM, picking a real paper, or
+    /// applying a normal film preset knows to toggle Negative back even
+    /// across close and reopen. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owns_negative: bool,
 }
 
 fn at_full(amount: &f32) -> bool {
@@ -247,6 +253,7 @@ impl Default for Film {
             grain_color_amount: None,
             filter: LensFilter::None,
             format: FilmFormat::Mm35,
+            owns_negative: false,
         }
     }
 }
@@ -259,6 +266,18 @@ impl Film {
     /// Whether this is the default, which a sidecar leaves out.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether `self` and `other` render identically (ignoring
+    /// `owns_negative`, which is UI lifecycle metadata only).
+    pub fn same_render(&self, other: &Self) -> bool {
+        Self {
+            owns_negative: false,
+            ..self.clone()
+        } == Self {
+            owns_negative: false,
+            ..other.clone()
+        }
     }
 
     /// Whether a film was ever chosen: the first switch-on names the

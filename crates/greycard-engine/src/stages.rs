@@ -1737,15 +1737,23 @@ pub fn stages(
         s.tap(Tap::Guide);
     }
     s.keep(Keep::Patched);
+    // Resolve the film stage ahead of the mask taps so a paperless
+    // negative defers MaskPicture and DetailPlanes until after
+    // Stage::Film + Stage::Negative (on the converted positive) and
+    // skips Tap::Sample.
+    let mut film = (*purpose != Purpose::ModelsSee)
+        .then(|| film(edit, facts, &mut s))
+        .flatten();
+    let paperless = film.as_ref().is_some_and(|f| f.paperless);
     let wants = edit.detail_wants();
     let sample = wants.sample;
-    if sample && matches!(purpose, Purpose::Export(_) | Purpose::Reduced) {
+    if !paperless && sample && matches!(purpose, Purpose::Export(_) | Purpose::Reduced) {
         s.tap(Tap::Sample);
     }
     // The refined masks' picture, from before the Detail section and
     // the sharpen: a refined edge is the picture's own, and a refined
     // range window takes in what an unrefined one does.
-    if greycard_render::refine::refines(edit) && *purpose != Purpose::ModelsSee {
+    if !paperless && greycard_render::refine::refines(edit) && *purpose != Purpose::ModelsSee {
         s.tap(Tap::MaskPicture);
     }
     // What reads the frame's depth: past the patched picture, so the
@@ -1781,7 +1789,7 @@ pub fn stages(
     };
     let headroom = greycard_edit::baseline::shown(facts.headroom());
     let global = edit.detail.options().map(|o| o.at_headroom(headroom));
-    if wants.bands() && *purpose != Purpose::ModelsSee {
+    if !paperless && wants.bands() && *purpose != Purpose::ModelsSee {
         s.tap(Tap::Planes {
             wants,
             haze_after: global.filter(|_| wants.haze),
@@ -1808,10 +1816,9 @@ pub fn stages(
     // After the Detail section and the dehaze, which work on the scene,
     // and before the sharpen, as a filter's or a lens's spread is in
     // the light the sensor records; not what the models see.
-    // The film's stage, resolved here, where its halation decides ours:
+    // The film's stage was resolved above; its halation decides ours:
     // a print with its own halation takes our Halation's place, as its
     // grain takes our Grain's in the finish (§878).
-    let mut film = film(edit, facts, &mut s);
     if let (Some(film), Purpose::Held(factor)) = (&mut film, purpose) {
         film.reduced_by = *factor;
     }
@@ -1853,20 +1860,28 @@ pub fn stages(
     // The masks' light and the vignette's before it: what stands for
     // light goes on before the tonemapper, and here that is the film.
     if let Some(stage) = film {
-        let paperless = stage.paperless;
-        if !paperless {
-            s.op_if(edit.film_light().map(|light| {
-                Stage::FilmLight(FilmLightStage {
-                    light,
-                    scene_stops: stage.scene_stops,
-                    camera: facts.camera(),
-                    reduced_by: stage.reduced_by,
-                })
-            }));
-        }
+        s.op_if(edit.film_light().map(|light| {
+            Stage::FilmLight(FilmLightStage {
+                light,
+                scene_stops: stage.scene_stops,
+                camera: facts.camera(),
+                reduced_by: stage.reduced_by,
+            })
+        }));
         s.op(Stage::Film(stage));
         if paperless {
             negative_stage(edit, facts, true, &mut s);
+            if greycard_render::refine::refines(edit) {
+                s.tap(Tap::MaskPicture);
+            }
+            if wants.bands() {
+                s.tap(Tap::Planes {
+                    wants,
+                    haze_after: None,
+                    level_scale: 1.0,
+                    beside: !reduced,
+                });
+            }
         }
     }
     s.op(Stage::Finish(match purpose {
@@ -5308,5 +5323,55 @@ mod tests {
                 .iter()
                 .any(|s| matches!(s, Step::Op(Stage::Film(_) | Stage::Negative(_))))
         );
+
+        // 5. Paperless with Luminance mask, Refine edge, mask Clarity/Dehaze,
+        //    and global Clarity: Tap::Sample is omitted, and Tap::MaskPicture
+        //    and Tap::Planes (with haze_after: None, level_scale: 1.0) run
+        //    AFTER Stage::Film and Stage::Negative on the converted positive.
+        let mut masked = paperless.clone();
+        masked.detail.clarity = 0.4;
+        masked.adjustments[0].mask.refine = 0.5;
+        masked.adjustments[0].mask.components = vec![greycard_edit::mask::Component {
+            shape: greycard_edit::mask::Shape::Luminance {
+                low: 0.2,
+                high: 0.8,
+                low_feather: 0.1,
+                high_feather: 0.1,
+            },
+            ..Default::default()
+        }];
+        masked.adjustments[0].look.detail.clarity = 0.5;
+        masked.adjustments[0].look.detail.dehaze = 0.3;
+        for purpose in [Purpose::Viewport, Purpose::Export(Box::default())] {
+            let steps = stages(&masked, &purpose, &raw(0), None).steps;
+            assert!(
+                !steps.iter().any(|s| matches!(s, Step::Tap(Tap::Sample))),
+                "paperless never taps pre-film Sample"
+            );
+            let neg_idx = steps
+                .iter()
+                .position(|s| matches!(s, Step::Op(Stage::Negative(_))))
+                .unwrap();
+            let pic_idx = steps
+                .iter()
+                .position(|s| matches!(s, Step::Tap(Tap::MaskPicture)))
+                .expect("MaskPicture tapped");
+            let planes_idx = steps
+                .iter()
+                .position(|s| matches!(s, Step::Tap(Tap::Planes { .. })))
+                .expect("Planes tapped");
+            assert!(pic_idx > neg_idx, "MaskPicture runs after Negative");
+            assert!(planes_idx > neg_idx, "Planes runs after Negative");
+            let Step::Tap(Tap::Planes {
+                haze_after,
+                level_scale,
+                ..
+            }) = &steps[planes_idx]
+            else {
+                unreachable!()
+            };
+            assert!(haze_after.is_none());
+            assert_eq!(*level_scale, 1.0);
+        }
     }
 }

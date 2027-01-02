@@ -387,6 +387,12 @@ pub fn keyed(edit: &greycard_edit::Edit) -> (Cow<'_, greycard_edit::Edit>, Optio
         Some(true) => (Cow::Borrowed(edit), None),
         Some(false) if edit.film.acts() => {
             let mut e = edit.clone();
+            if e.film.is_paperless() {
+                // Without film data, a paperless negative skips both
+                // Stage::Film and Stage::Negative and renders the plain
+                // photo; clear Negative too so the key matches it.
+                e.negative = Default::default();
+            }
             e.film.enabled = false;
             (Cow::Owned(e), None)
         }
