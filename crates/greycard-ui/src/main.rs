@@ -26,6 +26,8 @@ mod chooser;
 mod clipboard;
 #[cfg(test)]
 mod data_for_tests;
+#[cfg(test)]
+mod dimmed;
 mod edited;
 mod entry;
 mod finder;
@@ -485,7 +487,7 @@ struct Cli {
     #[arg(long)]
     scope: Option<String>,
     /// Weigh the scopes by the chosen adjustment's mask from the
-    /// start (the panel's Selection toggle), for a screenshot with
+    /// start (the panel's Mask toggle), for a screenshot with
     /// --show-mask
     #[arg(long)]
     scope_selection: bool,
@@ -917,8 +919,10 @@ impl State {
                 sync_source: None,
                 clipboard: None,
                 mask_clipboard: None,
+                shape_clipboard: None,
             },
             work: owners::Work {
+                auto_light: Default::default(),
                 exporting: None,
                 export_held: Vec::new(),
                 export_gathered: Vec::new(),
@@ -1095,6 +1099,8 @@ impl State {
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                film_waits: Vec::new(),
+                film_mask_landed: false,
                 held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
@@ -1204,6 +1210,8 @@ impl State {
                 reasks: Default::default(),
                 quiet: Default::default(),
                 opened_shapes: HashMap::new(),
+                preset_shapes: HashMap::new(),
+                none_found: Vec::new(),
                 sought: Default::default(),
                 store: None,
                 lens: LensReport::NoDatabase,

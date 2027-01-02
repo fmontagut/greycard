@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::brush::Stroke;
+use crate::brush::{Op, Stroke};
 
 /// A point or a pair of radii, in units of the picture's width.
 pub type Pos = [f32; 2];
@@ -982,6 +982,59 @@ impl Component {
     pub fn paints_on_mask(&self) -> bool {
         self.shape.is_brush() && self.mode == Mode::Add && !self.invert
     }
+
+    /// How the shape reads as joining what is before it: its mode, but for
+    /// a brush that paints on the mask, whose strokes say it. One begun
+    /// with a Subtract stroke takes away.
+    pub fn joins(&self) -> Mode {
+        match &self.shape {
+            Shape::Brush { strokes } if self.paints_on_mask() => {
+                let mut ops = strokes.iter().map(|s| s.op);
+                match ops.find(|&op| swapped(op).is_some()) {
+                    Some(Op::Subtract) => Mode::Subtract,
+                    _ => Mode::Add,
+                }
+            }
+            _ => self.mode,
+        }
+    }
+
+    /// The shape made to take away where it added, or to add where it did
+    /// not. A brush that paints on the mask keeps its mode, under which
+    /// alone its cut is read, and has its Add and Subtract strokes swapped;
+    /// its erases clear both and stay. False when nothing changed: such a
+    /// brush with neither kind of stroke.
+    pub fn convert(&mut self) -> bool {
+        let paints = self.paints_on_mask();
+        match &mut self.shape {
+            Shape::Brush { strokes } if paints => {
+                let mut changed = false;
+                for s in strokes {
+                    if let Some(op) = swapped(s.op) {
+                        s.op = op;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            _ => {
+                self.mode = match self.mode {
+                    Mode::Add => Mode::Subtract,
+                    Mode::Subtract | Mode::Intersect => Mode::Add,
+                };
+                true
+            }
+        }
+    }
+}
+
+/// The other of Add and Subtract, or `None` for a stroke that is neither.
+fn swapped(op: Op) -> Option<Op> {
+    match op {
+        Op::Add => Some(Op::Subtract),
+        Op::Subtract => Some(Op::Add),
+        Op::Erase | Op::Lift => None,
+    }
 }
 
 impl Default for Component {
@@ -1488,6 +1541,16 @@ impl Shape {
         )
     }
 
+    /// Whether the shape has anything for a model to go on: an Object
+    /// no one has picked anything for is nothing yet, not a mask still
+    /// to be made.
+    pub fn is_prompted(&self) -> bool {
+        match self {
+            Shape::Object { picks, boxes } => !picks.is_empty() || !boxes.is_empty(),
+            _ => self.is_learned() && !self.is_unknown(),
+        }
+    }
+
     /// The value at (u, v) of a picture `aspect` (height over width)
     /// tall, which only a curved linear gradient reads; nothing for a
     /// raster shape, whose raster the caller has, or a range shape,
@@ -1621,6 +1684,25 @@ impl Mask {
         if self.invert { 1.0 - acc } else { acc }
     }
 
+    /// Hold the mask back where the live shapes `unmade` names, a
+    /// model's with no raster and no way to one, would decide it. Such a
+    /// shape's value is not known, and it is read as nothing, which in
+    /// an Add masks nothing but in a Subtract, or inverted, or under
+    /// the mask's own invert, masks more than the whole of it would:
+    /// highlights less a sky not found are the sky's highlights too. So
+    /// each is turned, by its invert, to the value that leaves the mask
+    /// the least it could be with the shape made: every join only rises
+    /// or only falls with the shape's value, so that is one end of it.
+    /// What the other shapes add after it stands.
+    pub fn hold_back(&mut self, unmade: impl Fn(usize, &Shape) -> bool) {
+        let whole = self.invert;
+        for (i, c) in self.components.iter_mut().enumerate() {
+            if c.enabled && !c.shape.is_unknown() && unmade(i, &c.shape) {
+                c.invert = (c.mode == Mode::Subtract) != whole;
+            }
+        }
+    }
+
     /// The components that count, with their index in the mask (the
     /// index a raster is held by): the switched-on ones, in order.
     pub fn live(&self) -> impl Iterator<Item = (usize, &Component)> {
@@ -1682,6 +1764,82 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mask held back for a shape that is not made is nowhere more
+    /// than it would be with the shape made, whatever that came to, and
+    /// is exactly the least of those: every join, the shape inverted or
+    /// not, the mask inverted or not, before and after a shape that is
+    /// made.
+    #[test]
+    fn a_mask_held_back_is_the_least_it_could_be() {
+        let of = |shape: Shape, mode, invert| Component {
+            shape,
+            mode,
+            invert,
+            enabled: true,
+        };
+        let sky = || Shape::Sky { picks: Vec::new() };
+        for mode in [Mode::Add, Mode::Subtract, Mode::Intersect] {
+            for bits in 0..8 {
+                let (invert, whole, after) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                let mut mask = Mask {
+                    components: vec![
+                        of(Shape::Subject {}, Mode::Add, false),
+                        of(sky(), mode, invert),
+                    ],
+                    invert: whole,
+                    ..Default::default()
+                };
+                if after {
+                    let last = of(Shape::Background {}, Mode::Add, false);
+                    mask.components.push(last);
+                }
+                let at =
+                    |mask: &Mask, sky: f32| mask.at_with(0.5, 0.5, |i, _, _| [0.75, sky, 0.25][i]);
+                let least = (0..=10)
+                    .map(|k| at(&mask, k as f32 / 10.0))
+                    .fold(f32::INFINITY, f32::min);
+                let mut held = mask.clone();
+                held.hold_back(|_, s| matches!(s, Shape::Sky { .. }));
+                let got = at(&held, 0.0);
+                assert!(
+                    (got - least).abs() < 1e-6,
+                    "{mode:?} {invert} {whole} {after}: {got} against {least}"
+                );
+            }
+        }
+    }
+
+    /// A shape switched off, and one that is made, are left as they are.
+    #[test]
+    fn a_mask_is_held_back_only_for_what_is_not_made() {
+        let mut mask = Mask {
+            components: vec![
+                Component {
+                    shape: Shape::Sky { picks: Vec::new() },
+                    mode: Mode::Subtract,
+                    enabled: false,
+                    ..Default::default()
+                },
+                Component {
+                    shape: Shape::Subject {},
+                    mode: Mode::Subtract,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let was = mask.clone();
+        mask.hold_back(|_, s| matches!(s, Shape::Sky { .. }));
+        assert_eq!(mask, was);
+        let object = |picks| Shape::Object {
+            picks,
+            boxes: Vec::new(),
+        };
+        assert!(!object(Vec::new()).is_prompted());
+        assert!(Shape::Subject {}.is_prompted());
+        assert!(!Shape::DEPTH.is_prompted(), "a map, not a raster");
+    }
 
     /// Refine edge at its default is left out of the sidecar, so a
     /// mask writes as it did before there was one; set, it goes round;
@@ -3514,6 +3672,91 @@ mod tests {
         ]);
         within.components[1].mode = Mode::Intersect;
         assert!(painted(&within, aspect)(0.2, 0.375) < 0.01);
+    }
+
+    /// A brush converted: where it cut it adds and where it added it cuts,
+    /// its mode left Add, and converted again it is as it was. A brush whose
+    /// cut is not read, and any other shape, changes its mode.
+    #[test]
+    fn a_converted_brush_swaps_what_its_strokes_do() {
+        let aspect = 0.75;
+        let dab = |op: Op, at: Pos| Stroke {
+            points: vec![at],
+            ..Stroke::new(op, 0.05, 0.0, 1.0)
+        };
+        // Half a mask under every stroke, to see each go up or down.
+        let half = Component {
+            shape: Shape::Brush {
+                strokes: vec![Stroke {
+                    points: vec![[0.25, 0.375], [0.75, 0.375]],
+                    ..Stroke::new(Op::Add, 0.2, 0.0, 0.5)
+                }],
+            },
+            ..Default::default()
+        };
+        let brush = Component {
+            shape: Shape::Brush {
+                strokes: vec![
+                    dab(Op::Subtract, [0.25, 0.375]),
+                    dab(Op::Add, [0.75, 0.375]),
+                    dab(Op::Subtract, [0.5, 0.375]),
+                    dab(Op::Erase, [0.5, 0.375]),
+                ],
+            },
+            ..Default::default()
+        };
+        let at = |c: &Component, u: f32| {
+            let mask = Mask {
+                components: vec![half.clone(), c.clone()],
+                ..Default::default()
+            };
+            painted(&mask, aspect)(u, 0.375)
+        };
+        let is = |c: &Component, want: [f32; 3]| {
+            for (u, want) in [0.25, 0.75, 0.5].into_iter().zip(want) {
+                let got = at(c, u);
+                assert!((got - want).abs() < 0.01, "at {u}: {got}, not {want}");
+            }
+        };
+        is(&brush, [0.0, 1.0, 0.5]);
+        assert_eq!(brush.joins(), Mode::Subtract);
+        let mut c = brush.clone();
+        assert!(c.convert());
+        is(&c, [1.0, 0.0, 0.5]);
+        assert_eq!((c.mode, c.joins()), (Mode::Add, Mode::Add));
+        assert!(c.convert());
+        assert_eq!(c, brush);
+        // Neither kind of stroke: nothing to swap.
+        let mut none = Component {
+            shape: Shape::Brush {
+                strokes: vec![dab(Op::Erase, [0.5, 0.375])],
+            },
+            ..Default::default()
+        };
+        assert!(!none.convert());
+        assert_eq!((none.mode, none.joins()), (Mode::Add, Mode::Add));
+        // Inverted, its cut is not read, so its mode says it, as any
+        // shape's does.
+        for shape in [brush.shape.clone(), Shape::Subject {}] {
+            let mut c = Component {
+                invert: shape.is_brush(),
+                shape,
+                ..Default::default()
+            };
+            let was = c.clone();
+            assert!(c.convert());
+            assert_eq!((c.mode, &c.shape), (Mode::Subtract, &was.shape));
+            assert_eq!(c.joins(), Mode::Subtract);
+            assert!(c.convert());
+            assert_eq!(c, was);
+        }
+        let mut within = Component {
+            mode: Mode::Intersect,
+            ..brush.clone()
+        };
+        assert_eq!(within.joins(), Mode::Intersect);
+        assert!(within.convert());
+        assert_eq!((within.mode, &within.shape), (Mode::Add, &brush.shape));
     }
 
     /// An edit from before one brush row reads to the picture it had:

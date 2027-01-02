@@ -24,6 +24,7 @@ fn a_film_shown_reads_back_as_itself() {
         halation: false,
         grain: true,
         grain_amount: 1.35,
+        grain_color_amount: Some(0.2),
         filter: greycard_edit::LensFilter::Orange,
         format: FilmFormat::SixSeven,
         ..Film::default()
@@ -31,6 +32,8 @@ fn a_film_shown_reads_back_as_itself() {
     show_edit(&state.borrow(), &edit, &app, None);
     assert!(app.get_film_enabled());
     assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 1.35));
+    assert!(app.get_film_grain_split());
+    assert_eq!(app.get_film_grain_chroma(), 0.2);
     assert_eq!(app.get_film_filter(), "orange");
     assert_eq!(app.get_film_format(), "6x7");
     assert_eq!(app.get_film_negative(), "agfa_vista_200");
@@ -81,6 +84,7 @@ fn the_amounts_read_in_one_form() {
     odd.film.halation = false;
     odd.film.halation_amount = 1.5;
     odd.film.grain_amount = 0.0;
+    odd.film.grain_color_amount = Some(7.0);
     show_edit(&state.borrow(), &odd, &app, None);
     assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 0.0));
     assert_eq!(read_edit(&app, &odd, None).film, odd.film);
@@ -109,6 +113,7 @@ fn the_amount_sliders_reset_to_the_films_own() {
     };
     edit.film.set_halation(0.0);
     edit.film.set_grain(1.6);
+    edit.film.set_grain_color(Some(0.2));
     show_edit(&state.borrow(), &edit, &app, None);
     state.borrow_mut().develop.edit = edit.clone();
     app.set_panel_tab("Film".into());
@@ -121,6 +126,7 @@ fn the_amount_sliders_reset_to_the_films_own() {
     for (id, was) in [
         ("FilmSection::film-halation-slider", "0%"),
         ("FilmSection::film-grain-slider", "160%"),
+        ("FilmSection::film-grain-chroma-slider", "20%"),
     ] {
         assert_eq!(shown(id), was);
         let (at, size) = crate::testing::by_id(&app, id);
@@ -133,6 +139,81 @@ fn the_amount_sliders_reset_to_the_films_own() {
     let read = read_edit(&app, &edit, None).film;
     assert_eq!((read.halation_held(), read.grain_held()), (1.0, 1.0));
     assert_eq!((read.halation_amount, read.grain_amount), (1.0, 1.0));
+    assert_eq!(read.grain_color_held(), Some(1.0), "still split");
+}
+
+/// Split grain by hand: the chroma's slider comes with it at the one
+/// slider's amount, the picture's edit the same but for the split; the
+/// two then move apart, each slider its own part; and off again, the
+/// one amount is the luma's. A black and white film keeps the split and
+/// has the switch and the chroma's slider stand down.
+#[test]
+fn split_grain_gives_the_chroma_a_slider_of_its_own() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 3000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, film::made_pack());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    edit.film.set_grain(0.6);
+    show_edit(&state.borrow(), &edit, &app, None);
+    state.borrow_mut().develop.edit = edit.clone();
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let find = |id: &str| ElementHandle::find_by_element_id(&app, id).next();
+    let toggle = "FilmSection::film-grain-split-toggle";
+    let chroma = "FilmSection::film-grain-chroma-slider";
+    let value = |id: &str| find(id).and_then(|e| e.accessible_value()).unwrap();
+    assert!(find(chroma).is_none(), "one slider until it is split");
+    let press = || {
+        find(toggle).unwrap().invoke_accessible_default_action();
+        crate::testing::settle(&app);
+    };
+    press();
+    assert_eq!(value(chroma), "60%");
+    let split = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (split.grain_held(), split.grain_color_held()),
+        (0.6, Some(0.6))
+    );
+    app.set_film_grain_chroma(0.0);
+    app.invoke_develop_changed();
+    let apart = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (apart.grain_held(), apart.grain_color_held()),
+        (0.6, Some(0.0))
+    );
+    app.set_film_grain(1.5);
+    app.invoke_develop_changed();
+    let apart = state.borrow().develop.edit.film.clone();
+    assert_eq!(
+        (apart.grain_held(), apart.grain_color_held()),
+        (1.5, Some(0.0))
+    );
+    // A print of one color: both rest, and keep what they hold.
+    app.set_film_one_color(true);
+    crate::testing::settle(&app);
+    press();
+    assert!(app.get_film_grain_split(), "at rest");
+    assert_eq!(find(toggle).unwrap().accessible_enabled(), Some(false));
+    assert_eq!(state.borrow().develop.edit.film, apart);
+    app.set_film_one_color(false);
+    crate::testing::settle(&app);
+    press();
+    assert!(find(chroma).is_none());
+    let one = state.borrow().develop.edit.film.clone();
+    assert_eq!((one.grain_held(), one.grain_color_held()), (1.5, None));
 }
 
 /// The timers on until `done`, the match's thread given real time to
@@ -487,6 +568,7 @@ fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
         "film-exposure-slider",
         "film-halation-slider",
         "film-grain-slider",
+        "film-grain-split-toggle",
     ] {
         let e = find(id).unwrap_or_else(|| panic!("{id} is drawn"));
         let y = e.absolute_position().y;
@@ -1073,4 +1155,218 @@ fn sized(state: &std::rc::Rc<crate::Shared>, size: (u32, u32)) {
     st.develop.opened_sizes.retain(|(p, _)| *p != path);
     st.develop.opened_sizes.push((path, Some(size)));
     panel_frame(&st, Some(0));
+}
+
+/// A converted frame with its film on, on the Film tab, its develop up
+/// and Sample film base in hand.
+fn sampling(
+    count: usize,
+) -> (
+    App,
+    std::rc::Rc<crate::Shared>,
+    std::rc::Rc<crate::worker::Worker>,
+) {
+    let app = window(count);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(count));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_negative(false);
+    app.set_collapsed_film(false);
+    offer(&app, film::made_pack());
+    app.set_panel_tab("Film".into());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.negative.enabled = true;
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    app.invoke_develop_changed();
+    crate::panel::edit::record_panel(&mut state.borrow_mut(), &app);
+    land(&app, &state);
+    crate::testing::click_id(&app, "NegativeSection::sample-button");
+    land(&app, &state);
+    assert_eq!(app.get_picking(), "Negative");
+    assert_eq!(shown(&app, &state), (false, false), "both off to sample");
+    (app, state, worker)
+}
+
+/// The develop asked for landed, the controls' rest over.
+fn land(app: &App, state: &std::rc::Rc<crate::Shared>) {
+    use crate::worker::{FillReport, LearnedReport};
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+        crate::panel::edit::DEBOUNCE_MS + 50,
+    ));
+    crate::testing::land_develop(app, state, LearnedReport::Off, FillReport::default());
+    crate::panel::startup::land_pending(&mut state.borrow_mut(), app);
+}
+
+/// Whether the picture is developed with the negative and the film on.
+fn shown(app: &App, state: &std::rc::Rc<crate::Shared>) -> (bool, bool) {
+    let edit = crate::panel::edit::edit_to_develop(app, &state.borrow().develop.edit);
+    (edit.negative.enabled, edit.film.enabled)
+}
+
+/// Sample film base in hand has the negative and the film off in the
+/// picture, so a change of either would show nothing: it goes down, its
+/// hint with it, and the change is developed at once (issue 1310).
+#[test]
+fn a_change_of_the_negative_or_the_film_puts_the_base_dropper_down() {
+    type Change = (&'static str, fn(&App), (bool, bool));
+    fn switch(app: &App, section: &str) {
+        let (at, size) = crate::testing::section_bounds(app, section, "Section::header-switch");
+        crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    }
+    let changes: [Change; 7] = [
+        ("FILM off", |a| switch(a, "FilmSection"), (true, false)),
+        (
+            "NEGATIVE off",
+            |a| switch(a, "NegativeSection"),
+            (false, true),
+        ),
+        (
+            "a stock",
+            |a| {
+                a.set_film_negative("test_slide".into());
+                a.invoke_develop_changed();
+            },
+            (true, true),
+        ),
+        (
+            "a paper",
+            |a| {
+                a.set_film_paper("another".into());
+                a.invoke_develop_changed();
+            },
+            (true, true),
+        ),
+        (
+            "the film's Exposure",
+            |a| {
+                a.set_film_exposure(0.5);
+                a.invoke_develop_changed();
+            },
+            (true, true),
+        ),
+        (
+            "FILM reset",
+            |a| a.invoke_section_reset("film".into()),
+            (true, false),
+        ),
+        (
+            "NEGATIVE reset",
+            |a| a.invoke_section_reset("negative".into()),
+            (false, true),
+        ),
+    ];
+    for (what, change, want) in changes {
+        let (app, state, _worker) = sampling(1);
+        let hint = app.get_status();
+        let asked = state.borrow().develop.generation;
+        change(&app);
+        assert_eq!(app.get_picking(), "", "{what}");
+        assert_eq!(shown(&app, &state), want, "{what}");
+        assert_eq!(state.borrow().develop.generation, asked + 1, "{what}");
+        land(&app, &state);
+        assert_ne!(app.get_status(), hint, "{what}: no hint left");
+    }
+}
+
+/// So does a preset with a film in it, and an undo back across one; a
+/// change the picture shows all the same leaves the dropper in hand, and
+/// so does the film's grey match landing.
+#[test]
+fn a_preset_or_an_undo_of_the_film_puts_the_base_dropper_down() {
+    use greycard_edit::preset::{Entry, Preset, Section};
+    let (app, state, _worker) = sampling(1);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film.exposure = 1.0;
+    edit.light.exposure = 0.5;
+    let preset = |name, section| Entry {
+        path: std::path::PathBuf::new(),
+        preset: Preset::from_edit(name, &edit, &[section]),
+    };
+    state.borrow_mut().develop.presets = vec![
+        preset("Light", Section::Light),
+        preset("Film", Section::Film),
+    ];
+
+    app.invoke_preset_applied(0);
+    assert_eq!(state.borrow().develop.edit.light.exposure, 0.5);
+    assert_eq!(app.get_picking(), "Negative", "the light shows");
+    let (was, mut now) = (edit.clone(), edit.clone());
+    now.film.base = Some(0.7);
+    assert!(!crate::panel::viewport::dropper_hides(
+        "Negative", &was, &now
+    ));
+
+    app.invoke_preset_applied(1);
+    assert_eq!(state.borrow().develop.edit.film.exposure, 1.0);
+    assert_eq!(app.get_picking(), "", "the preset's film");
+    assert_eq!(shown(&app, &state), (true, true));
+    land(&app, &state);
+
+    app.invoke_pick_started("Negative".into());
+    land(&app, &state);
+    app.invoke_undo();
+    assert_eq!(state.borrow().develop.edit.film.exposure, 0.0);
+    assert_eq!(app.get_picking(), "", "the undo's film");
+    assert_eq!(shown(&app, &state), (true, true));
+}
+
+/// Another photo opens converted and printed, not as the last one's
+/// dropper had it.
+#[test]
+fn another_photo_puts_the_base_dropper_down() {
+    let (app, state, _worker) = sampling(2);
+    app.invoke_select(1);
+    assert_eq!(state.borrow().current, Some(1));
+    assert_eq!(app.get_picking(), "");
+
+    // Neutral goes on from frame to frame.
+    app.set_panel_tab("Develop".into());
+    app.invoke_pick_started("White".into());
+    app.invoke_select(0);
+    assert_eq!(state.borrow().current, Some(0));
+    assert_eq!(app.get_picking(), "White");
+}
+
+/// Neutral has the film off while it is out, and the defringe's dropper
+/// its pass: a preset that changes either puts it down the same way, and
+/// one that changes neither leaves it.
+#[test]
+fn a_preset_over_what_a_dropper_has_off_puts_it_down() {
+    use greycard_edit::preset::{Entry, Preset, Section};
+    for (kind, hidden) in [("White", Section::Film), ("Defringe", Section::Lens)] {
+        let (app, state, _worker) = sampling(1);
+        app.invoke_stop_placing();
+        app.set_lens_defringe(true);
+        app.invoke_develop_changed();
+        app.set_panel_tab("Develop".into());
+        app.invoke_tab_changed("Develop".into());
+        land(&app, &state);
+        let mut edit = state.borrow().develop.edit.clone();
+        edit.film.paper = "another".into();
+        edit.lens.defringe = false;
+        edit.light.exposure = 0.5;
+        state.borrow_mut().develop.presets = [Section::Light, hidden]
+            .map(|s| Entry {
+                path: std::path::PathBuf::new(),
+                preset: Preset::from_edit("A preset", &edit, &[s]),
+            })
+            .to_vec();
+        app.invoke_pick_started(kind.into());
+        land(&app, &state);
+        app.invoke_preset_applied(0);
+        assert_eq!(app.get_picking(), kind, "the light shows");
+        land(&app, &state);
+        app.invoke_preset_applied(1);
+        assert_eq!(app.get_picking(), "", "{kind}");
+        assert_eq!(shown(&app, &state), (true, true), "{kind}");
+    }
 }

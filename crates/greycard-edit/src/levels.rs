@@ -81,6 +81,10 @@ pub const FILM_FORMAT_LEVEL: u32 = 45;
 /// landing.
 pub const DESQUEEZE_LEVEL: u32 = 47;
 
+/// The level of a film's grain with its color split from its brightness:
+/// a named number, settled at landing.
+pub const GRAIN_COLOR_LEVEL: u32 = 49;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
@@ -93,6 +97,10 @@ pub const CONTACT_LEVEL: u32 = 46;
 /// The level of film reference white balance (`WhiteBalance::FilmReference`):
 /// a named number, settled at landing.
 pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 48;
+
+/// The level of a lens corrected by its camera's tables: a named number,
+/// settled at landing.
+pub const CAMERA_TABLES_LEVEL: u32 = 50;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -393,6 +401,25 @@ pub const LEVELS: &[Level] = &[
         level: FILM_REFERENCE_WHITE_LEVEL,
         name: "WhiteBalance::FilmReference",
         holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
+    },
+    // 2026-12-30: the film's grain with its color at an amount of its
+    // own, the film on or off, and the two alike too: a build before it
+    // would drop the split on a write, and lays the color at the
+    // brightness's amount.
+    Level {
+        level: GRAIN_COLOR_LEVEL,
+        name: "film.grain_color_amount",
+        holds: |e| e.film.grain_color_amount.is_some(),
+    },
+    // 2026-12-30: a lens corrected by the tables its camera wrote. A
+    // build at 49 corrects it by the database's profile and would drop
+    // the field. A new edit of a RAF holds it, whether its file has
+    // tables or not; every other file, and an edit made before, holds
+    // nothing.
+    Level {
+        level: CAMERA_TABLES_LEVEL,
+        name: "lens.camera_tables",
+        holds: |e| e.lens.camera_tables,
     },
 ];
 
@@ -758,6 +785,23 @@ mod tests {
         }
     }
 
+    /// The grain's color split off holds its level at any amount, the
+    /// film on or off, and none once it is not split.
+    #[test]
+    fn a_split_grain_holds_its_level() {
+        for enabled in [true, false] {
+            let mut edit = Edit::default();
+            edit.film.enabled = enabled;
+            edit.film.negative = "kodak_portra_400".into();
+            for amount in [0.0, 0.5, 1.0, 2.0] {
+                edit.film.set_grain_color(Some(amount));
+                assert_eq!(write_floor([&edit]), GRAIN_COLOR_LEVEL, "{amount}");
+            }
+            edit.film.set_grain_color(None);
+            assert_eq!(write_floor([&edit]), 21);
+        }
+    }
+
     /// An edit with a Depth shape, switched off or not, holds level 12,
     /// and with a Roughness besides still 12; one without holds less.
     #[test]
@@ -853,6 +897,23 @@ mod tests {
         edit.camera.tone_curve = true;
         edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
         assert!(write_floor([&edit]) < 17);
+    }
+
+    /// A lens corrected by its camera's tables holds its own level, and is no
+    /// develop; an edit made before them is written as it was.
+    #[test]
+    fn the_cameras_lens_tables_hold_their_level() {
+        let old = Edit::default();
+        let mut new = old.clone();
+        new.lens.camera_tables = true;
+        assert_eq!(write_floor([&old]), VERSION);
+        assert_eq!(write_floor([&new]), CAMERA_TABLES_LEVEL);
+        assert!(new.develops_as(&old) && old.develops_as(&new));
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("camera_tables"));
+        assert_eq!(serde_json::from_str::<Edit>(&text).unwrap(), old);
+        new.lens.manual = 0.01;
+        assert!(!new.develops_as(&old));
     }
 
     /// An embedded DNG's own tone curve (without a gain table map) holds

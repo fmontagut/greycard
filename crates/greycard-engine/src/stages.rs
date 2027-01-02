@@ -700,6 +700,9 @@ pub enum Stage {
     /// The capture sharpen, and the delta beside it for the masks'
     /// Sharpen when one asks.
     Sharpen(SharpenOptions, Delta),
+    /// The light of the masks and the vignette a film takes, on the
+    /// scene right before it ([`FilmLightStage`]).
+    FilmLight(FilmLightStage),
     /// The film simulation (`crate::film`), last in the develop, after
     /// the sharpen: the scene printed, which the finish takes as a
     /// picture rendered already.
@@ -878,14 +881,17 @@ impl Stage {
             // The grain is keyed by the pixel's place, and the bands are
             // laid from the top.
             Stage::Film(_) => false,
+            // The masks and the vignette stand on the picture as shown.
+            Stage::FilmLight(_) => false,
             // A depth map is its turn's own.
             #[cfg(any(test, feature = "testing"))]
             Stage::DepthProbe(_) => false,
             // Measured points are read off a grid laid from the
             // picture's corner, and the holder's lines are peeled side
             // by side in order, so a turned picture can measure other
-            // points; manual points are the same pixel for pixel.
-            Stage::Negative(o) => !o.auto_black_white,
+            // points; and with manual points too, the cells the frame's
+            // range is read on are their turn's own.
+            Stage::Negative(_) => false,
             Stage::Prepare(_)
             | Stage::Ca(_)
             | Stage::CaFit(_)
@@ -937,6 +943,7 @@ impl Stage {
             Stage::Effects(_) => "effects",
             Stage::LensBlur(_) => "lens blur",
             Stage::Sharpen(..) => "sharpen",
+            Stage::FilmLight(_) => "light under the film",
             Stage::Film(_) => "film",
             Stage::Finish(_) => "finish",
             #[cfg(any(test, feature = "testing"))]
@@ -989,6 +996,25 @@ pub enum Fit {
     LongEdge,
     /// Exactly this long edge: the edit's pictures.
     Exact(u32),
+}
+
+/// The light a film takes besides the scene's own exposure: a mask's
+/// Exposure, white balance, and Detail, and a vignette in the scene. The finish
+/// puts them on before a display curve and leaves them out over a
+/// film's print (`greycard_render::film_light`). On the CPU alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilmLightStage {
+    pub light: greycard_edit::FilmLight,
+    /// The stops the film shows the scene at
+    /// ([`crate::film::FilmStage::scene_stops`]), which a Refine edge is
+    /// made at.
+    pub scene_stops: f32,
+    /// The camera's frame, which the vignette's is cut by where the edit
+    /// has no crop.
+    pub camera: Option<Crop>,
+    /// As [`crate::film::FilmStage::reduced_by`]: a held slider's
+    /// picture, on which a mask lies where it does on the whole one.
+    pub reduced_by: u32,
 }
 
 /// How the learned masks' rasters are had at the tap.
@@ -1652,7 +1678,8 @@ pub fn stages(
     if facts.identity.shot.merged && lens.chosen == greycard_edit::LensChoice::FromFile {
         lens.profile = false;
     }
-    if !lens.is_identity(lenses.is_some()) {
+    let own = lens.wants_camera_tables() && facts.identity.shot.lens_tables.is_some();
+    if !lens.is_identity(lenses.is_some() || own) {
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
     }
     // The negative's conversion into a positive, after the whole
@@ -1830,7 +1857,17 @@ pub fn stages(
     // the Exposure, which it spends, walks again from the kept picture.
     // Off, or without the data or a stock, the list is the one without
     // it.
+    // The masks' light and the vignette's before it: what stands for
+    // light goes on before the tonemapper, and here that is the film.
     if let Some(stage) = film {
+        s.op_if(edit.film_light().map(|light| {
+            Stage::FilmLight(FilmLightStage {
+                light,
+                scene_stops: stage.scene_stops,
+                camera: facts.camera(),
+                reduced_by: stage.reduced_by,
+            })
+        }));
         s.op(Stage::Film(stage));
     }
     s.op(Stage::Finish(match purpose {
@@ -2317,17 +2354,7 @@ pub fn quarters(turn: u8) -> Option<Orientation> {
 
 /// Whether the shape has anything for a model to go on.
 pub fn prompted(shape: &greycard_edit::mask::Shape) -> bool {
-    match shape {
-        greycard_edit::mask::Shape::Subject {}
-        | greycard_edit::mask::Shape::Background {}
-        | greycard_edit::mask::Shape::Sky { .. }
-        | greycard_edit::mask::Shape::Part { .. } => true,
-        greycard_edit::mask::Shape::Landscape { .. } => !shape.is_unknown(),
-        greycard_edit::mask::Shape::Object { picks, boxes } => {
-            !picks.is_empty() || !boxes.is_empty()
-        }
-        _ => false,
-    }
+    shape.is_prompted()
 }
 
 /// The size of a develop of `full` once `geometry` has framed it, as
@@ -3043,18 +3070,17 @@ mod tests {
             }
         }
         let stage = Stage::Negative(NegativeOptions::default());
-        assert!(stage.commutes_with_turn(), "manual points");
+        assert!(!stage.commutes_with_turn());
         assert!(!stage.device() && !stage.in_memory_on_device());
         assert_eq!(stage.name(), "negative");
     }
 
     /// Measured points are read off a grid laid from the picture's
     /// corner, so a converted picture at one turn is not the turned
-    /// picture at another, and is never reused across a turn; manual
-    /// points are. The edit's own stage says which: Auto, as the
-    /// section turns on, does not commute.
+    /// picture at another, and is never reused across a turn; nor with
+    /// manual points, whose picture cells are laid on the same grid.
     #[test]
-    fn a_negative_measuring_its_points_does_not_commute_with_a_turn() {
+    fn a_negative_does_not_commute_with_a_turn() {
         let measured = Stage::Negative(NegativeOptions {
             auto_black_white: true,
             ..NegativeOptions::default()
@@ -3064,7 +3090,7 @@ mod tests {
             auto_black_white: false,
             ..NegativeOptions::default()
         });
-        assert!(manual.commutes_with_turn());
+        assert!(!manual.commutes_with_turn());
         let edit = Edit {
             negative: greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative),
             ..Default::default()
@@ -3480,6 +3506,42 @@ mod tests {
                 .steps
                 .iter()
                 .any(film)
+        );
+        // The masks' light right before it, between the kept picture and
+        // the film: only where one has some, so every other film's list
+        // is as it was.
+        let mut lit = on.clone();
+        lit.adjustments.push(greycard_edit::Adjustment {
+            id: 1,
+            mask: greycard_edit::Mask {
+                components: vec![Default::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(
+            stages(&lit, &export(), &raw(0), None),
+            stages(&on, &export(), &raw(0), None)
+        );
+        lit.adjustments[0].look.light.exposure = -1.0;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            let steps = stages(&lit, &p, &raw(0), None).steps;
+            let at = steps.iter().position(film).expect("the film is a step");
+            assert!(matches!(steps[at - 1], Step::Op(Stage::FilmLight(_))));
+            assert!(matches!(steps[at - 2], Step::Keep(Keep::Developed)));
+        }
+        let same = |e: &Edit| same_develop(&lit, e, &raw(0), None);
+        let mut moved = lit.clone();
+        moved.adjustments[0].look.light.tone.shadows = 1.0;
+        assert!(same(&moved), "the finish's");
+        moved.adjustments[0].look.light.exposure = -0.5;
+        assert!(!same(&moved), "the film's");
+        moved.film.enabled = false;
+        let mut unlit = moved.clone();
+        unlit.adjustments[0].look.light.exposure = 0.0;
+        assert!(
+            same_develop(&moved, &unlit, &raw(0), None),
+            "the finish's with no film"
         );
         let stops = |e: &Edit| {
             stages(e, &Purpose::Viewport, &raw(0), None)
@@ -4210,6 +4272,44 @@ mod tests {
         assert!(c.distortion.is_some() && c.vignetting.is_some());
     }
 
+    /// On a file with the camera's own lens tables, an edit made before
+    /// they were read is corrected by the database as it was, and by
+    /// nothing where there is none; a new one by the tables, with or
+    /// without a database.
+    #[test]
+    fn an_older_edit_keeps_the_databases_lens() {
+        let (db, mut shot) = rf50();
+        let lens = |edit: &Edit, shot: &Shot, db: Option<&greycard_lens::Database>| {
+            let mut facts = raw(0);
+            facts.identity.shot = shot.clone();
+            stages(edit, &Purpose::Viewport, &facts, db)
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => c.first().copied(),
+                    _ => None,
+                })
+        };
+        let old = Edit::default();
+        let mut new = old.clone();
+        new.lens.camera_tables = true;
+        let before = lens(&old, &shot, Some(&db)).expect("the database's");
+        shot.lens_tables = greycard_core::lens_tables::LensTables::fujifilm(
+            &[1.0, 0.5, 1.0, 1.0, 2.0],
+            &[1.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &[1.0, 0.5, 1.0, 90.0, 60.0],
+        );
+        assert!(shot.lens_tables.is_some());
+        assert_eq!(lens(&old, &shot, Some(&db)), Some(before));
+        assert_eq!(lens(&old, &shot, None), None);
+        for db in [Some(&db), None] {
+            let c = lens(&new, &shot, db).expect("the camera's");
+            assert!(matches!(
+                c.distortion,
+                Some(greycard_core::develop::lens::Distortion::Table { .. })
+            ));
+        }
+    }
+
     /// A monochrome raw's three channels are one: its profile's lateral
     /// aberration and one set by hand stand down, and the rest of the
     /// profile runs.
@@ -4694,6 +4794,7 @@ mod tests {
         let vignetting = LensCorrection {
             vignetting: Some(greycard_core::develop::lens::Vignetting {
                 k: [-0.4, 0.0, 0.0],
+                table: None,
             }),
             ..Default::default()
         };

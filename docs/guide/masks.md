@@ -106,7 +106,8 @@ you want to edit.
     **Paste mask**: see [Masks and other frames](#masks-and-other-frames).
     **Copy masks** copies every mask at once: Paste settings on other
     frames then opens with each mask checked and nothing else, so you
-    can uncheck one before pressing **Paste**.
+    can uncheck one before pressing **Paste**. **Paste shape** adds a
+    shape copied from a shape's menu.
   - **Remove empty masks** removes masks with no shapes, and **Remove
     all masks** removes every mask. Each is one history step.
 
@@ -198,13 +199,21 @@ way the shape joins (**+**, **−**, or **∩**) and its kind, such as
   removes that shape alone. With the mask itself chosen, or on a mask
   with no shape, it removes the mask. With no mask, it does nothing. On
   a Mac, so does the key marked delete.
-- The first shape always adds, including a shape that becomes first
-  when the one above it is removed.
+- Drag a row up or down the list to move the shape. The first shape
+  always adds, including one that becomes first when it is moved to the
+  top or the shape above it is removed.
 - **⋯** on a row, or a right-click on it, opens the shape's menu:
+  - **Convert to subtract** / **Convert to add** changes how it joins
+    (disabled on the first shape, which always adds). On a brush, the
+    strokes that add take away, and the ones that take away add.
   - **Invert** (**Ctrl+I**) inverts that shape alone.
   - **Intersect with** adds an intersecting shape, matching the mask
     menu.
-  - **Hide** switches it off, and **Remove** removes it.
+  - **Duplicate** puts a copy below it, **Hide** switches it off, and
+    **Remove** removes it.
+  - **Copy** and **Paste** copy a shape within a mask or to another
+    mask.
+  - **Move up** and **Move down** move it one row.
 - A small turning ring on a row means a model is still finding that
   shape. Until it is done the shape covers nothing and the mask's
   sliders show nothing for it. While its shapes are folded away or
@@ -522,9 +531,11 @@ the curves or the look, so a mask doesn't shift as you edit under it.
 While the Detail section does something (texture, clarity, structure,
 or dehaze), they read the picture from before it and before the
 capture sharpen, so those sliders don't move them either; with Detail
-at rest they read the developed picture, sharpen included. Refine edge
-always finds its edge on the picture from before Detail and before the
-capture sharpen. Exposure moves them.
+at rest they read the developed picture, sharpen included. With
+**Film** on, both read the picture from before the film, Detail, and
+the capture sharpen, and Film is off in the picture while the **Pick**
+dropper is in hand. Refine edge always finds its edge on the picture
+from before Detail and before the capture sharpen. Exposure moves them.
 
 ## A mask's own sliders
 
@@ -639,6 +650,13 @@ session takes a few seconds while the model loads; after that, masks
 come quickly. Without the Object model, Sky still works, with a
 coarser edge, and clicks can only remove sky.
 
+Until a shape's model is there, or if it fails, greycard does not know
+where the shape is, so the mask leaves alone everything the shape could
+have kept out. A gradient with a Subject subtracted from it, or an
+inverted Subject, then changes nothing; what you add to the mask after
+that shape still counts. It is the same in an export, which says what
+was missing. Once the model is there, the mask is made in full.
+
 A learned mask that a Fill lies over is made again on the retouched
 picture, so a person a Fill took out leaves the Subject mask too; a
 Heal, a Clone, or a Fill elsewhere leaves it alone.
@@ -659,6 +677,22 @@ the AI features off for the session, and the status line says why.
 From the command line, `greycard models --fetch onnxruntime` fetches
 it; a `greycard export` on such a machine before it is fetched writes the
 picture without the learned masks and exits 2, naming it.
+
+### When Windows blocks ONNX Runtime
+
+Smart App Control, on in some copies of Windows 11, refuses files
+nobody has signed, and the copy of ONNX Runtime that comes with
+greycard is one. The rest of greycard works, and the first time you ask
+for a learned mask, the eraser, or the learned denoiser, greycard says
+that Windows blocked it and offers Microsoft's own, which is signed:
+the same download as above, 139 MB and 16 MB kept. A company's rules
+for its computers can block it the same way, and the same offer comes
+when Windows cannot load greycard's copy for any other reason.
+
+The models then run on the CPU alone, and the generative remove, which
+needs the GPU, is off. greycard tries its own copy again at every
+start, so once Windows lets it load, the GPU is back with nothing to
+undo.
 
 ### On Windows on ARM
 

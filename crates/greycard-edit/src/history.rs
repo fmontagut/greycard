@@ -366,7 +366,22 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
             ),
             (
                 x.grain_held() != y.grain_held(),
-                format!("Film grain {:.0}%", y.grain_held() * 100.0),
+                format!(
+                    "Film {} {:.0}%",
+                    if y.grain_color_amount.is_some() {
+                        "luma grain"
+                    } else {
+                        "grain"
+                    },
+                    y.grain_held() * 100.0
+                ),
+            ),
+            (
+                x.grain_color_held() != y.grain_color_held(),
+                match (x.grain_color_held(), y.grain_color_held()) {
+                    (Some(_), Some(c)) => format!("Film chroma grain {:.0}%", c * 100.0),
+                    (_, to) => switched("Film split grain", to.is_some()),
+                },
             ),
             (
                 x.filter != y.filter,
@@ -1099,10 +1114,13 @@ fn mask(name: &str, x: &Mask, y: &Mask) -> String {
     {
         format!("{name} {s}")
     } else if y.components.len() > x.components.len() {
+        // Find the first shape that differs, because a pasted or duplicated
+        // shape can be inserted above existing shapes.
+        let at = (x.components.iter().zip(&y.components)).position(|(a, b)| a != b);
         format!(
             "{name} {} added",
             y.components
-                .last()
+                .get(at.unwrap_or(x.components.len()))
                 .map(|c| c.shape.name())
                 .unwrap_or("shape")
         )
@@ -1690,6 +1708,16 @@ mod tests {
         let mut grain = on.clone();
         grain.film.set_grain(0.25);
         assert_eq!(describe(&on, &grain, &[]), "Film grain 25%");
+        let mut split = on.clone();
+        split.film.set_grain_color(Some(1.0));
+        assert_eq!(describe(&on, &split, &[]), "Film split grain on");
+        assert_eq!(describe(&split, &on, &[]), "Film split grain off");
+        let mut color = split.clone();
+        color.film.set_grain_color(Some(0.25));
+        assert_eq!(describe(&split, &color, &[]), "Film chroma grain 25%");
+        let mut luma = split.clone();
+        luma.film.set_grain(0.25);
+        assert_eq!(describe(&split, &luma, &[]), "Film luma grain 25%");
         let mut filter = on.clone();
         filter.film.filter = LensFilter::Red;
         assert_eq!(describe(&on, &filter, &[]), "Film filter red");
@@ -1899,6 +1927,23 @@ mod tests {
         });
         assert_eq!(describe(&base, &e, &[]), "Linear 1 added");
         assert_eq!(describe(&e, &base, &[]), "Linear 1 removed");
+        // A shape inserted above another is the one named in history.
+        let mut two = e.clone();
+        let shapes = &mut two.adjustments[0].mask.components;
+        shapes.push(Component {
+            shape: Shape::Subject {},
+            ..Default::default()
+        });
+        assert_eq!(describe(&e, &two, &[]), "Linear 1 Subject added");
+        let mut between = two.clone();
+        between.adjustments[0].mask.components.insert(
+            1,
+            Component {
+                shape: Shape::Background {},
+                ..Default::default()
+            },
+        );
+        assert_eq!(describe(&two, &between, &[]), "Linear 1 Background added");
         let mut f = e.clone();
         f.adjustments[0].look.light.exposure = -0.5;
         assert_eq!(describe(&e, &f, &[]), "Linear 1: Exposure -0.50");

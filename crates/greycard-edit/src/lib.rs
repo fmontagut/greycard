@@ -22,6 +22,7 @@ pub mod color;
 pub mod curve;
 pub mod effects;
 pub mod film;
+pub mod film_light;
 pub mod geometry;
 pub mod grading;
 pub mod grain;
@@ -70,7 +71,8 @@ pub use camera::Camera;
 pub use color::Color;
 pub use curve::{CurveLut, Curves, Parametric};
 pub use effects::Effects;
-pub use film::{Film, FilmFormat, LensFilter};
+pub use film::{Film, FilmFormat, GrainLaid, LensFilter};
+pub use film_light::FilmLight;
 pub use geometry::Geometry;
 pub use grading::Grading;
 pub use grain::{Grain, LocalGrain};
@@ -133,7 +135,8 @@ pub const VERSION: u32 = 10;
 /// Sony ARW alone `greycard_core::decode::SONY_DECODE`, or a picture
 /// file alone `greycard_core::picture::PICTURE_DECODE`, or how the
 /// Negative section measures its points `key::NEGATIVE_MEASURE`, or
-/// how it converts `key::NEGATIVE_CONVERT`, and
+/// how it converts `key::NEGATIVE_CONVERT`, or where its tone range is
+/// read `key::NEGATIVE_RANGE`, and
 /// `key::PROCESS_KEYED` with it, which a test holds to this).
 ///
 /// 2: the gamut op at the output in the clamp's place (the floor before
@@ -258,15 +261,27 @@ pub const VERSION: u32 = 10;
 /// alone, where it was green, 2026-12-29; and the profiled denoise runs
 /// on a picture file, where it ran on raws alone, 2026-12-29; and a
 /// DNG's own hue map and look table go on with its own render,
-/// 2026-12-31.
+/// 2026-12-31; and a noisy Bayer raw whose noise comes in clumps, in any
+/// color, has it read at the clumps' strength by both denoisers,
+/// 2026-12-31; and a mask with a shape no model has made is held to the
+/// least it could be with the shape made, where the shape was read as
+/// nothing, which left a Subtract or an inversion of it masking more,
+/// 2026-12-31; and a converted negative's Highlights, Midtones, and
+/// Whites are placed by the range of the picture alone, inside the crop
+/// or the holder, where a holder's light took them off it, 2027-01-01;
+/// and the mean a Black & White weight reads a pixel's hue from takes in
+/// every pixel of its square, where taps four apart wove a pattern into
+/// a pale blue, 2026-12-31.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light
 /// section off with an Exposure set, and no Heal, and whose file has no
 /// grey profile, no such white, and no such tables under its own
-/// render, and is no picture file under the profiled denoise, and whose
-/// lens correction moves no pixel, and with no straighten or
-/// perspective, renders as at 17.
+/// render, and is no picture file under the profiled denoise, and no
+/// denoised raw with such clumps, and whose lens correction moves no
+/// pixel, and with no straighten or perspective, and whose masks are
+/// all made, and with no Black & White with a weight set, renders as
+/// at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a

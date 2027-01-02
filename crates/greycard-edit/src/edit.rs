@@ -481,8 +481,9 @@ impl Edit {
 
     /// Whether this is `other` but for the process each was made under
     /// ([`Edit::process`]), the lift its frame's capture gave it
-    /// ([`Edit::lift`]), and the file's own render as its frame starts
-    /// it, none or on ([`Edit::own_render`]): what a state develops, not
+    /// ([`Edit::lift`]), whether its camera's lens tables come first
+    /// ([`Lens::camera_tables`]), and the file's own render as its frame
+    /// starts it, none or on ([`Edit::own_render`]): what a state develops, not
     /// the rendering it was made for. The own render turned off is a
     /// develop. The rule for a default: a state an earlier process made
     /// at the defaults is still no develop.
@@ -491,6 +492,7 @@ impl Edit {
         if self.process == other.process
             && self.lift == other.lift
             && self.own_render == other.own_render
+            && self.lens.camera_tables == other.lens.camera_tables
         {
             return self == other;
         }
@@ -498,6 +500,7 @@ impl Edit {
         let mut same = self.clone();
         same.process = other.process;
         same.lift = other.lift;
+        same.lens.camera_tables = other.lens.camera_tables;
         if off(self) == off(other) {
             same.own_render = other.own_render;
         }
@@ -638,6 +641,17 @@ impl Edit {
                 .any(|a| a.look.light.tone.midtones != 0.0)
     }
 
+    /// Whether the picture is a converted negative with a slider placed
+    /// by the frame's range set, Highlights, Midtones, or Whites, the
+    /// picture's own or a mask's: where
+    /// [`crate::key::NEGATIVE_RANGE`]'s reading reaches a pixel.
+    pub fn places_tones_on_a_negative(&self) -> bool {
+        let placed = |t: &crate::Tone| t.highlights != 0.0 || t.midtones != 0.0 || t.whites != 0.0;
+        self.negative.converts()
+            && (placed(&self.light.tone)
+                || self.adjustments.iter().any(|a| placed(&a.look.light.tone)))
+    }
+
     /// Whether the output sharpen acts, whose radius
     /// [`crate::key::OUTPUT_SHARPEN`] versions: the picture's own, or a
     /// mask's positive share of it, which sharpens with the picture's
@@ -668,9 +682,12 @@ impl Edit {
     /// since a switched-off adjustment's mask can still be shown.
     /// Otherwise they read the developed picture, which with the
     /// section doing nothing differs from it by the capture sharpen
-    /// alone.
+    /// alone. A film's print is not that picture: over one they read
+    /// the scene from before it, the same with the film on as off.
     pub fn samples_before_detail(&self) -> bool {
-        (self.detail.options().is_some() || self.detail.dehaze_options().is_some())
+        (self.detail.options().is_some()
+            || self.detail.dehaze_options().is_some()
+            || self.film.acts())
             && self
                 .adjustments
                 .iter()
@@ -1348,6 +1365,18 @@ mod tests {
         edit.detail.enabled = true;
         edit.adjustments[0].mask.components[0] = mask::Component::default();
         assert!(!edit.samples_before_detail());
+    }
+
+    /// Over a film's print the range masks read the scene.
+    #[test]
+    fn a_range_mask_reads_the_scene_under_a_film() {
+        let mut edit = masked(Detail::default());
+        edit.adjustments[0].mask.components[0].shape = mask::Shape::LUMINANCE;
+        assert!(!edit.samples_before_detail());
+        edit.film.enabled = true;
+        edit.film.negative = "n".into();
+        edit.film.paper = "p".into();
+        assert!(edit.samples_before_detail());
     }
 
     /// A control reached in culling: its change alone goes over the

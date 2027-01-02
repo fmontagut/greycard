@@ -605,6 +605,13 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     {
         crate::panel::mask::show_brush(app, brush);
     }
+    // A dropper whose mask or Color shape the state has not goes down,
+    // and the film it had off comes back.
+    let mut dropped = crate::panel::mask::dropper_unshaped(st, app);
+    // So does one that would keep what changed off the picture.
+    if crate::panel::viewport::dropper_hides(&app.get_picking(), &st.develop.edit, &edit) {
+        dropped |= crate::panel::viewport::dropper_down(st, app);
+    }
     // The panel's edit is the state's whether or not the engine has
     // to develop again: `read_edit` takes from it all the panel does
     // not show (the masks, the global look while a mask is chosen),
@@ -618,7 +625,8 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     // so a stage added to the develop is compared here without a list
     // to keep (issue 634: an undo of a Bloom, a Lens blur, or a Film
     // move only redrew).
-    let develop = !crate::panel::beside::develops_alike(st, app, &edit, &st.develop.edit)
+    let develop = dropped
+        || !crate::panel::beside::develops_alike(st, app, &edit, &st.develop.edit)
         || crate::panel::crop::fills_see_otherwise(st, &edit.geometry)
         || crate::panel::crop::negative_auto_sees_otherwise(st, &edit.geometry);
     st.develop.edit = edit;
@@ -678,7 +686,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         look_lut: _,
         lens,
         geometry: _,
-        vignette: _,
+        vignette: _, // a film's light, with the masks': below
         grain: _,
         effects,
         lens_blur,
@@ -718,6 +726,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && a.detail_wants() == b.detail_wants()
         && (!(exposure_read(a) || exposure_read(b))
             || a.light.effective().exposure == b.light.effective().exposure)
+        && a.film_light() == b.film_light()
 }
 
 /// The mark an undo (`back`) or a redo out of culling would step, as
@@ -800,7 +809,31 @@ fn step_edit(st: &mut State, app: &App, worker: &Worker, back: bool) {
     // that develops replaces it anyway, one that does not would
     // leave it standing.
     crate::panel::plate::take_down(st, app);
+    take_step(st, app, worker);
+}
+
+/// [`take_current`] for a step along the history (an Undo, a Redo, or a click
+/// on a step's row). A Brush it newly selects is taken up, as a click on its
+/// shape does.
+fn take_step(st: &mut State, app: &App, worker: &Worker) {
+    if app.get_cull_mode() || st.culling.cull.is_some() {
+        take_current(st, app, worker);
+        return;
+    }
+    let masks = &st.develop.edit.adjustments;
+    let was = (st.develop.target)
+        .and_then(|i| masks.get(i))
+        .map(|a| (a.id, a.mask.clone()));
+    let row = app.get_component();
     take_current(st, app, worker);
+    if crate::panel::mask::step_selects_brush(st, app, was.as_ref(), row) {
+        // The brush has no hint, and the line may say a develop has started.
+        let status = app.get_status();
+        let develop = crate::panel::mask::continue_shape_in(st, app);
+        debug_assert!(!develop, "no dropper is in hand to put down");
+        app.set_status(status);
+        app.window().request_redraw();
+    }
 }
 
 /// An undo (`back`) or redo out of culling that waited its turn, the
@@ -1104,7 +1137,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if !moved {
                 return;
             }
-            take_current(&mut st, &app, &worker);
+            take_step(&mut st, &app, &worker);
         });
     }
     {

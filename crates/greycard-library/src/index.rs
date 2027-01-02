@@ -16629,6 +16629,42 @@ pub(crate) mod tests {
         );
     }
 
+    /// A version's key takes the same decodes in over its own edit's key,
+    /// not the frame's: the DNG's for a DNG, the Sony's for an ARW, and
+    /// none for a RAF.
+    #[test]
+    fn a_versions_key_takes_the_dng_and_sony_decodes_in() {
+        let _held = lens_name_held();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        let mut e = sidecar.current().clone();
+        e.light.exposure = 0.5;
+        sidecar.record(e.clone());
+        let id = sidecar.new_version(None, None).unwrap();
+        // The frame's edit moves on, so its key is not the version's.
+        e.light.exposure = 0.9;
+        sidecar.record(e);
+        let json = serde_json::to_vec(&sidecar).unwrap();
+        let own = greycard_edit_io::key::develop_key(
+            sidecar.line(Some(&id)).unwrap().current(),
+            crate::lens_database().as_deref(),
+        );
+        let key = |raw: &str| {
+            let s = summary_from_json(&json, Path::new("x.gcd"), Some(Path::new(raw)));
+            assert_eq!(s.versions.len(), 1);
+            assert_ne!(s.versions[0].develop_key, s.develop_key);
+            s.versions[0].develop_key
+        };
+        assert_eq!(
+            key("x.DNG"),
+            Some(greycard_edit::key::dng_decode_key(own, true))
+        );
+        assert_eq!(
+            key("x.ARW"),
+            Some(greycard_edit::key::sony_decode_key(own, true))
+        );
+        assert_eq!(key("x.RAF"), Some(own));
+    }
+
     /// A sidecar whose edit this build cannot read still gives up its
     /// stars, counts as edited, and shows its picture by the frame's
     /// own turn alone.
@@ -17270,6 +17306,8 @@ pub(crate) mod tests {
     /// is seen, and so is an XMP rewritten beside an unchanged `.gcd`.
     #[test]
     fn an_unchanged_row_owed_something_is_still_completed() {
+        // Two passes' keys are compared, made under one lens database.
+        let _held = lens_name_held();
         let dir = scratch("unchanged-owed");
         let raws: Vec<PathBuf> = (0..4)
             .map(|i| {
@@ -18581,6 +18619,63 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// The pending writes under a folder: a name with a pattern's
+    /// characters is only itself, and a write under way counts once it
+    /// has been out a while, or when it waited before this try.
+    #[test]
+    fn pending_under_a_folder_takes_its_name_as_it_is_and_leaves_a_fresh_write_out() {
+        let dir = scratch("pending-under");
+        let lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        let (base, archive) = (dir.join("photos"), dir.join("nas"));
+        let now = crate::now_secs();
+        let put = |folder: &str, name: &str, since: i64, reason: &str| {
+            lib.conn
+                .execute(
+                    "INSERT INTO pending (hash, archive, copy, frame, since, tries, reason)
+                     VALUES ('h', ?, ?, ?, ?, 1, ?)",
+                    params![
+                        path_bytes(&archive),
+                        path_bytes(&archive.join(name)),
+                        path_bytes(&base.join(folder).join(name)),
+                        since,
+                        reason
+                    ],
+                )
+                .unwrap();
+        };
+        let under = |folder: &str| {
+            lib.pending_counts_under_canonical(&base.join(folder))
+                .unwrap()
+                .iter()
+                .map(|c| c.total)
+                .sum::<usize>()
+        };
+        for folder in ["a_b", "axb", "a%", "a_b 2", "A_B"] {
+            put(folder, "1.CR3", now, "offline");
+        }
+        for folder in ["a_b", "a%", "a_b 2", "A_B"] {
+            assert_eq!(under(folder), 1, "{folder}");
+        }
+        assert_eq!(under("a"), 0);
+        assert_eq!(under(""), 5);
+
+        put("out", "1.CR3", now, crate::WRITING);
+        assert_eq!(under("out"), 0, "under way");
+        put(
+            "out",
+            "2.CR3",
+            now - crate::WRITING_GRACE - 1,
+            crate::WRITING,
+        );
+        assert_eq!(under("out"), 1, "out a while");
+        put("out", "3.CR3", now, "offline");
+        assert_eq!(under("out"), 2, "refused at once");
+        // A clock set back since: nothing known of how long.
+        put("out", "4.CR3", now + 3600, crate::WRITING);
+        assert_eq!(under("out"), 3);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
     /// What we last wrote to an archive copy, and the writes that
     /// wait: keyed by the frame's hash and the archive, a frame once
     /// each, the archive's path as the index keeps roots.
@@ -18715,8 +18810,26 @@ pub(crate) mod tests {
         std::fs::write(&twin, b"raw").unwrap();
         lib.add_pending("h1", &archive, Path::new(""), &twin, "two copies")
             .unwrap();
+        // Under a folder, its own rows alone: not its sibling's, nor
+        // those of a folder whose name only starts the same.
+        let under = |f: &Path| {
+            let f = crate::canonical(&dir).unwrap().join(f);
+            lib.pending_counts_under_canonical(&f).unwrap()
+        };
+        assert_eq!(
+            under(Path::new("selects")),
+            [PendingCount {
+                archive: crate::canonical(&archive).unwrap(),
+                total: 1,
+                unknown: 1
+            }]
+        );
+        assert_eq!(under(Path::new("sel")), []);
+        let mut all = under(Path::new(""));
+        all.sort();
         let mut counts = lib.pending_counts().unwrap();
         counts.sort();
+        assert_eq!(all, counts);
         let mut expect = vec![
             PendingCount {
                 archive: crate::canonical(&other).unwrap(),
